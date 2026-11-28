@@ -1,6 +1,7 @@
 export const IMMUTABLE_MAX_RISK_PER_TRADE = 5;
 export const IMMUTABLE_MAX_TOTAL_OPEN_RISK = 5;
 export const IMMUTABLE_MAX_DAILY_LOSS = 20;
+export const IMMUTABLE_MIN_RISK_REWARD = 2;
 
 export type TradeDirection = "BUY" | "SELL";
 export type TradingSession = "Ázsia" | "London" | "New York" | "Átfedés (LDN-NY)";
@@ -110,6 +111,8 @@ export interface VantageReadinessResponse {
   autotradeReadyFlag: boolean;
   guardrails: {
     requireStopLoss: boolean;
+    autoSelectTakeProfit: boolean;
+    minRiskReward: number;
     maxPositionCountLimit: null;
     maxRiskPerTradePercent: number;
     maxTotalOpenRiskPercent: number;

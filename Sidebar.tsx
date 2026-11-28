@@ -9,6 +9,8 @@ import {
   Volume2,
   Info,
   MessageSquare,
+  CandlestickChart,
+  Bot,
 } from "lucide-react";
 import { TamasLogo } from "./TamasLogo";
 import { VOICE_OPTIONS } from "../types/chat";
@@ -17,10 +19,13 @@ import type { Conversation, VoiceChoice } from "../types/chat";
 interface SidebarProps {
   conversations: Conversation[];
   activeId: string | null;
+  activeWorkspace: "chat" | "trading";
   mobileOpen: boolean;
   voiceChoice: VoiceChoice;
   autoRead: boolean;
+  autonomousEnabled: boolean;
   onCloseMobile: () => void;
+  onChangeWorkspace: (ws: "chat" | "trading") => void;
   onNewChat: () => void;
   onSelectChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
@@ -28,6 +33,7 @@ interface SidebarProps {
   onClearAll: () => void;
   onChangeVoice: (voice: VoiceChoice) => void;
   onToggleAutoRead: () => void;
+  onToggleAutonomous: () => void;
   onOpenCapabilities: () => void;
 }
 
@@ -45,10 +51,13 @@ function formatHuDate(ts: number): string {
 export function Sidebar({
   conversations,
   activeId,
+  activeWorkspace,
   mobileOpen,
   voiceChoice,
   autoRead,
+  autonomousEnabled,
   onCloseMobile,
+  onChangeWorkspace,
   onNewChat,
   onSelectChat,
   onDeleteChat,
@@ -56,6 +65,7 @@ export function Sidebar({
   onClearAll,
   onChangeVoice,
   onToggleAutoRead,
+  onToggleAutonomous,
   onOpenCapabilities,
 }: SidebarProps) {
   const [search, setSearch] = useState("");
@@ -106,9 +116,43 @@ export function Sidebar({
           </button>
         </div>
 
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+          <button
+            type="button"
+            onClick={() => {
+              onChangeWorkspace("chat");
+              onCloseMobile();
+            }}
+            className={`min-h-[36px] px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              activeWorkspace === "chat"
+                ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs"
+                : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+            <span>Asszisztens</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onChangeWorkspace("trading");
+              onCloseMobile();
+            }}
+            className={`min-h-[36px] px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              activeWorkspace === "trading"
+                ? "bg-white dark:bg-slate-900 text-orange-600 dark:text-orange-400 shadow-2xs"
+                : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+            }`}
+          >
+            <CandlestickChart className="w-3.5 h-3.5 shrink-0" />
+            <span>XAUUSD</span>
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={() => {
+            onChangeWorkspace("chat");
             onNewChat();
             onCloseMobile();
           }}
@@ -276,8 +320,28 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Voice Settings & Honest Free Tier Notice */}
+      {/* Voice Settings, Autonomous Toggle & Honest Free Tier Notice */}
       <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 space-y-3 bg-slate-50/70 dark:bg-slate-900/80">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autonomousEnabled}
+          onClick={onToggleAutonomous}
+          className={`w-full px-3 py-2 rounded-xl border text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+            autonomousEnabled
+              ? "bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700 text-blue-800 dark:text-blue-200"
+              : "bg-white dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+          }`}
+        >
+          <span className="flex items-center gap-2 text-xs font-semibold min-w-0">
+            <Bot className={`w-4 h-4 shrink-0 ${autonomousEnabled ? "text-blue-600 dark:text-blue-400" : "text-slate-500"}`} />
+            <span className="truncate">Önálló AI működés</span>
+          </span>
+          <span className="text-[11px] font-bold shrink-0">
+            {autonomousEnabled ? "BE" : "KI"}
+          </span>
+        </button>
+
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label

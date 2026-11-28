@@ -50,7 +50,7 @@ export function saveAgentLogs(logs: AutonomousActionLog[]): void {
 export const DEFAULT_STRATEGY_PARAMS: StrategyParams = {
   name: "Többpozíciós XAUUSD kockázatvédett stratégia",
   riskPerTradePercent: 2.5,
-  minRiskReward: 1.5,
+  minRiskReward: 2,
   allowedSessions: ["Ázsia", "London", "New York", "Átfedés (LDN-NY)"],
   allowMultiplePositions: true,
   preventDuplicateSignals: true,
@@ -111,7 +111,7 @@ export function loadStrategyParams(): StrategyParams {
           ? Math.min(Math.max(parsed.riskPerTradePercent, 0.5), 5)
           : DEFAULT_STRATEGY_PARAMS.riskPerTradePercent,
       minRiskReward:
-        typeof parsed.minRiskReward === "number" ? Math.max(parsed.minRiskReward, 0.5) : 1.5,
+        typeof parsed.minRiskReward === "number" ? Math.max(parsed.minRiskReward, 2) : 2,
       allowedSessions:
         Array.isArray(parsed.allowedSessions) && parsed.allowedSessions.length > 0
           ? parsed.allowedSessions
@@ -138,6 +138,7 @@ export function saveStrategyParams(params: StrategyParams): void {
         ...params,
         allowMultiplePositions: true,
         riskPerTradePercent: Math.min(Math.max(params.riskPerTradePercent, 0.5), 5),
+        minRiskReward: Math.max(params.minRiskReward, 2),
       })
     );
   } catch {

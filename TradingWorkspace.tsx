@@ -26,6 +26,7 @@ import {
   IMMUTABLE_MAX_DAILY_LOSS,
   IMMUTABLE_MAX_RISK_PER_TRADE,
   IMMUTABLE_MAX_TOTAL_OPEN_RISK,
+  IMMUTABLE_MIN_RISK_REWARD,
   MISTAKE_TAG_OPTIONS,
   type AiTradeAnalysis,
   type AutonomousActionLog,
@@ -40,6 +41,7 @@ import {
 import {
   calculatePlannedRiskReward,
   calculateTradeStats,
+  computeAutoTakeProfit,
   getTodayIsoDate,
   runStrategyBacktest,
 } from "../../utils/tradingEngine";
@@ -117,6 +119,7 @@ export function TradingWorkspace({
   const [entryPrice, setEntryPrice] = useState("2650.0");
   const [stopLoss, setStopLoss] = useState("2642.0");
   const [takeProfit, setTakeProfit] = useState("2666.0");
+  const [autoTpEnabled, setAutoTpEnabled] = useState(true);
   const [riskPercent, setRiskPercent] = useState("2.5");
   const [pnlAmount, setPnlAmount] = useState("500");
   const [pnlPercent, setPnlPercent] = useState("5");
@@ -155,6 +158,7 @@ export function TradingWorkspace({
   const [dryEntry, setDryEntry] = useState("2655.0");
   const [drySl, setDrySl] = useState("2647.0");
   const [dryTp, setDryTp] = useState("2671.0");
+  const [dryAutoTp, setDryAutoTp] = useState(true);
   const [dryRisk, setDryRisk] = useState("2.5");
   const [drySignalId, setDrySignalId] = useState("NY_CONT_02");
   const [dryTodayLoss, setDryTodayLoss] = useState("0");
@@ -220,13 +224,42 @@ export function TradingWorkspace({
     }
   }, [readiness]);
 
+  useEffect(() => {
+    if (!autoTpEnabled) return;
+    const autoTp = computeAutoTakeProfit(
+      direction,
+      Number(entryPrice),
+      Number(stopLoss),
+      IMMUTABLE_MIN_RISK_REWARD
+    );
+    if (autoTp > 0) {
+      setTakeProfit(String(autoTp));
+    }
+  }, [autoTpEnabled, direction, entryPrice, stopLoss]);
+
+  useEffect(() => {
+    if (!dryAutoTp) return;
+    const autoTp = computeAutoTakeProfit(
+      dryDirection,
+      Number(dryEntry),
+      Number(drySl),
+      IMMUTABLE_MIN_RISK_REWARD
+    );
+    if (autoTp > 0) {
+      setDryTp(String(autoTp));
+    }
+  }, [dryAutoTp, dryDirection, dryEntry, drySl]);
+
   const handleAddTrade = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
     const entry = Number(entryPrice);
     const sl = Number(stopLoss);
-    const tp = Number(takeProfit);
+    const rawTp = Number(takeProfit);
+    const tp = autoTpEnabled
+      ? computeAutoTakeProfit(direction, entry, sl, IMMUTABLE_MIN_RISK_REWARD)
+      : rawTp;
     const risk = Number(riskPercent);
     const amount = Number(pnlAmount);
     const pct = Number(pnlPercent);
@@ -245,6 +278,13 @@ export function TradingWorkspace({
     }
     if (direction === "SELL" && sl <= entry) {
       setFormError("SELL pozíciónál a Stop Loss értékének a belépő ár felett kell lennie.");
+      return;
+    }
+    const plannedRR = calculatePlannedRiskReward(direction, entry, sl, tp);
+    if (!Number.isFinite(tp) || tp <= 0 || plannedRR < IMMUTABLE_MIN_RISK_REWARD) {
+      setFormError(
+        `A Take Profit nem felel meg a kötelező minimum 1:${IMMUTABLE_MIN_RISK_REWARD} kockázat/nyereség aránynak (jelenlegi: 1:${plannedRR}).`
+      );
       return;
     }
     if (!Number.isFinite(risk) || risk <= 0 || risk > IMMUTABLE_MAX_RISK_PER_TRADE) {
@@ -271,7 +311,7 @@ export function TradingWorkspace({
       direction,
       entryPrice: entry,
       stopLoss: sl,
-      takeProfit: Number.isFinite(tp) && tp > 0 ? tp : 0,
+      takeProfit: tp,
       riskPercent: risk,
       pnlAmount: amount,
       pnlPercent: pct,
@@ -386,7 +426,8 @@ export function TradingWorkspace({
           direction: dryDirection,
           entryPrice: Number(dryEntry),
           stopLoss: Number(drySl),
-          takeProfit: Number(dryTp),
+          takeProfit: dryAutoTp ? 0 : Number(dryTp),
+          targetRiskReward: IMMUTABLE_MIN_RISK_REWARD,
           riskPercent: Number(dryRisk),
           todayLossPercent: Number(dryTodayLoss),
           signalId: drySignalId,
@@ -486,8 +527,8 @@ export function TradingWorkspace({
               TAMÁS AI · XAUUSD Kereskedési Elemző
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-              Pozíciószám nincs korlátozva · Egyedi és összesített nyitott kockázat max.{" "}
-              {IMMUTABLE_MAX_TOTAL_OPEN_RISK}% · Napi max. veszteség {IMMUTABLE_MAX_DAILY_LOSS}% (AI által nem módosítható)
+              Auto Take Profit · Kötelező Stop Loss · Min. 1:{IMMUTABLE_MIN_RISK_REWARD} R:R · Több pozíció engedélyezve · Max.{" "}
+              {IMMUTABLE_MAX_TOTAL_OPEN_RISK}% kockázat · Napi max. veszteség {IMMUTABLE_MAX_DAILY_LOSS}% (AI nem módosíthatja)
             </p>
           </div>
 
@@ -696,15 +737,33 @@ export function TradingWorkspace({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Take Profit
-                    </label>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                        Take Profit
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setAutoTpEnabled((v) => !v)}
+                        className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        {autoTpEnabled ? "Auto (1:2)" : "Kézi"}
+                      </button>
+                    </div>
                     <input
                       type="number"
                       step="0.01"
+                      required
+                      readOnly={autoTpEnabled}
                       value={takeProfit}
-                      onChange={(e) => setTakeProfit(e.target.value)}
-                      className="w-full h-10 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono tabular-nums focus:outline-none focus:border-blue-500"
+                      onChange={(e) => {
+                        setAutoTpEnabled(false);
+                        setTakeProfit(e.target.value);
+                      }}
+                      className={`w-full h-10 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-mono tabular-nums focus:outline-none focus:border-blue-500 ${
+                        autoTpEnabled
+                          ? "bg-blue-50/70 dark:bg-blue-950/30 text-blue-900 dark:text-blue-200"
+                          : "bg-slate-50 dark:bg-slate-800"
+                      }`}
                     />
                   </div>
                 </div>
@@ -1571,17 +1630,20 @@ export function TradingWorkspace({
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Min. R:R szűrő
+                      Min. R:R szűrő (min. 1:{IMMUTABLE_MIN_RISK_REWARD})
                     </label>
                     <input
                       type="number"
                       step="0.25"
-                      min="0.5"
+                      min={IMMUTABLE_MIN_RISK_REWARD}
                       value={draftStrategy.minRiskReward}
                       onChange={(e) =>
                         setDraftStrategy((p) => ({
                           ...p,
-                          minRiskReward: Math.max(Number(e.target.value) || 0.5, 0.5),
+                          minRiskReward: Math.max(
+                            Number(e.target.value) || IMMUTABLE_MIN_RISK_REWARD,
+                            IMMUTABLE_MIN_RISK_REWARD
+                          ),
                         }))
                       }
                       className="w-full h-9 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono tabular-nums"
@@ -1673,7 +1735,8 @@ export function TradingWorkspace({
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
-                  <strong>Zárolt limitek:</strong> pozíciószám korlátlan, de együttes nyitott kockázat max.{" "}
+                  <strong>Zárolt limitek:</strong> kötelező Stop Loss, min.{" "}
+                  <span className="font-mono">1:{IMMUTABLE_MIN_RISK_REWARD}</span> R:R, együttes nyitott kockázat max.{" "}
                   <span className="font-mono">{IMMUTABLE_MAX_TOTAL_OPEN_RISK}%</span> és napi veszteség max.{" "}
                   <span className="font-mono">{IMMUTABLE_MAX_DAILY_LOSS}%</span> (AI nem módosíthatja).
                 </div>
@@ -1949,15 +2012,32 @@ export function TradingWorkspace({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                    Take Profit
-                  </label>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400">
+                      Take Profit
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setDryAutoTp((v) => !v)}
+                      className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      {dryAutoTp ? "Auto (1:2)" : "Kézi"}
+                    </button>
+                  </div>
                   <input
                     type="number"
                     step="0.01"
+                    readOnly={dryAutoTp}
                     value={dryTp}
-                    onChange={(e) => setDryTp(e.target.value)}
-                    className="w-full h-9 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono tabular-nums"
+                    onChange={(e) => {
+                      setDryAutoTp(false);
+                      setDryTp(e.target.value);
+                    }}
+                    className={`w-full h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono tabular-nums ${
+                      dryAutoTp
+                        ? "bg-blue-50/70 dark:bg-blue-950/30 text-blue-900 dark:text-blue-200"
+                        : "bg-slate-50 dark:bg-slate-800"
+                    }`}
                   />
                 </div>
               </div>
