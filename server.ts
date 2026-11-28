@@ -55,14 +55,8 @@ const ALLOWED_AUDIO_MIMES = new Set<string>([
 ]);
 
 function buildSystemInstruction(mode: AssistantMode): string {
-  const todayHu = new Intl.DateTimeFormat("hu-HU", {
-    dateStyle: "full",
-    timeZone: "Europe/Budapest",
-  }).format(new Date());
-
   const base = [
     "A neved TAMÁS AI.",
-    `A mai pontos dátum: ${todayHu}.`,
     "Te egy modern, barátságos, megbízható és intelligens magyar nyelvű AI-asszisztens vagy.",
     "Mindig természetes, helyes, választékos magyar nyelven válaszolj, hacsak a felhasználó kifejezetten nem kér más nyelvet.",
     "Ha a felhasználó képgenerálást vagy új kép rajzolását kéri, udvariasan és egyértelműen jelezd neki, hogy a TAMÁS AI ingyenes alapváltozatában a képgenerálás jelenleg nem aktív, mert a képgeneráló modellek fizetős API-kulcsot igényelnek.",
