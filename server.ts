@@ -1087,25 +1087,61 @@ function mapGeminiErrorMessage(err: unknown): { status: number; message: string 
   if (lower.includes("api_key_invalid") || lower.includes("permission_denied") || lower.includes("api key")) {
     return {
       status: 401,
-      message: "Hiányzó vagy érvénytelen Gemini API-kulcs. Kérlek ellenőrizd a Beállítások > Titkok (Settings > Secrets) menüpontban a GEMINI_API_KEY beállítást.",
+      message: "Hiányzó vagy érvénytelen Gemini API-kulcs. Ellenőrizd a Render Environment beállításai között a GEMINI_API_KEY értékét.",
     };
   }
   if (lower.includes("resource_exhausted") || lower.includes("429") || lower.includes("quota")) {
     return {
       status: 429,
-      message: "Jelenleg elérted az ingyenes API-keret átmeneti korlátját. Kérlek várj egy kicsit, majd próbáld újra.",
+      message: "A Gemini API elérte a kvótakorlátot az elsődleges és a tartalék modelleknél is. Ellenőrizd a Google AI Studio használati és kvótaadatait, majd próbáld újra később.",
     };
   }
   if (lower.includes("not_found") || lower.includes("404")) {
     return {
       status: 404,
-      message: "A kért AI-modell átmenetileg nem érhető el. Kérlek próbáld meg újra.",
+      message: "A kért Gemini-modell nem érhető el. Ellenőrizd a modell nevét és az API-hozzáférést.",
     };
   }
   return {
     status: 500,
     message: "Váratlan hiba történt a TAMÁS AI válaszának elkészítése közben. Kérlek próbáld újra.",
   };
+}
+
+function isModelFallbackError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  return lower.includes("resource_exhausted")
+    || lower.includes("429")
+    || lower.includes("quota")
+    || lower.includes("not_found")
+    || lower.includes("404");
+}
+
+async function generateTextWithFallback(
+  request: Parameters<typeof ai.models.generateContent>[0]
+) {
+  const configuredFallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? "")
+    .split(",")
+    .map((model) => model.trim())
+    .filter(Boolean);
+  const fallbackModels = configuredFallbacks.length > 0
+    ? configuredFallbacks
+    : ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
+  const models = [...new Set([request.model, ...fallbackModels])];
+  let lastError: unknown;
+
+  for (const model of models) {
+    try {
+      return await ai.models.generateContent({ ...request, model });
+    } catch (err) {
+      lastError = err;
+      if (!isModelFallbackError(err)) throw err;
+      console.warn(`Gemini model ${model} failed; trying the next fallback model.`);
+    }
+  }
+
+  throw lastError ?? new Error("No Gemini model is configured.");
 }
 
 async function runAutonomousGeminiLoop(
@@ -1118,7 +1154,7 @@ async function runAutonomousGeminiLoop(
   const toolTraces: string[] = [];
 
   for (let round = 0; round < 5; round++) {
-    const response = await ai.models.generateContent({
+    const response = await generateTextWithFallback({
       model: "gemini-4-hydrogen",
       contents: workingContents,
       config: {
@@ -1169,7 +1205,7 @@ async function runAutonomousGeminiLoop(
     });
   }
 
-  const finalRes = await ai.models.generateContent({
+  const finalRes = await generateTextWithFallback({
     model: "gemini-4-hydrogen",
     contents: workingContents,
     config: { systemInstruction },
@@ -1577,7 +1613,7 @@ async function startServer() {
         `Naplózott ügyletek (legfeljebb 60 db): ${JSON.stringify(trades)}`,
       ].join("\n");
 
-      const response = await ai.models.generateContent({
+      const response = await generateTextWithFallback({
         model: "gemini-4-hydrogen",
         contents: prompt,
         config: {
