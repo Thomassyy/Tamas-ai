@@ -2,7 +2,6 @@ import {
   IMMUTABLE_MAX_DAILY_LOSS,
   IMMUTABLE_MAX_RISK_PER_TRADE,
   IMMUTABLE_MAX_TOTAL_OPEN_RISK,
-  IMMUTABLE_MIN_RISK_REWARD,
   type BacktestResult,
   type StrategyParams,
   type TradeDirection,
@@ -28,21 +27,6 @@ export function calculatePlannedRiskReward(
   const tpDist = direction === "BUY" ? takeProfit - entry : entry - takeProfit;
   if (slDist <= 0 || tpDist <= 0) return 0;
   return Number((tpDist / slDist).toFixed(2));
-}
-
-export function computeAutoTakeProfit(
-  direction: TradeDirection,
-  entry: number,
-  stopLoss: number,
-  ratio = IMMUTABLE_MIN_RISK_REWARD
-): number {
-  const safeRatio = Math.max(ratio, IMMUTABLE_MIN_RISK_REWARD);
-  const slDist = direction === "BUY" ? entry - stopLoss : stopLoss - entry;
-  if (!Number.isFinite(entry) || !Number.isFinite(stopLoss) || slDist <= 0) {
-    return 0;
-  }
-  const tp = direction === "BUY" ? entry + slDist * safeRatio : entry - slDist * safeRatio;
-  return Number(tp.toFixed(2));
 }
 
 export function calculateTradeStats(trades: XauTrade[]): TradeStats {
@@ -164,12 +148,11 @@ export function runStrategyBacktest(trades: XauTrade[], params: StrategyParams):
     return a.createdAt - b.createdAt;
   });
 
-  // Enforce hard 5% single-position & total open risk cap and min 1:2 R:R regardless of input
+  // Enforce hard 5% single-position & total open risk cap regardless of input
   const safeRiskCap = Math.min(
     Math.max(params.riskPerTradePercent, 0.25),
     IMMUTABLE_MAX_RISK_PER_TRADE
   );
-  const safeMinRiskReward = Math.max(params.minRiskReward, IMMUTABLE_MIN_RISK_REWARD);
 
   let origCum = 0;
   let simCum = 0;
@@ -213,7 +196,7 @@ export function runStrategyBacktest(trades: XauTrade[], params: StrategyParams):
         : 1;
 
     const sessionAllowed = params.allowedSessions.includes(t.session);
-    const rrAllowed = rr >= safeMinRiskReward;
+    const rrAllowed = rr >= params.minRiskReward;
     const mistakeAllowed = !params.excludeMistakeTrades || t.mistakeTags.length === 0;
 
     const signalKey = t.signalId

@@ -138,14 +138,14 @@ export function Sidebar({
               onChangeWorkspace("trading");
               onCloseMobile();
             }}
-            className={`min-h-[36px] px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+            className={`min-h-[36px] px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
               activeWorkspace === "trading"
                 ? "bg-white dark:bg-slate-900 text-orange-600 dark:text-orange-400 shadow-2xs"
                 : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
             }`}
           >
             <CandlestickChart className="w-3.5 h-3.5 shrink-0" />
-            <span>TAMÁS TRADER</span>
+            <span>XAUUSD</span>
           </button>
         </div>
 

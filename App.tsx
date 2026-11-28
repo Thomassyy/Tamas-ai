@@ -419,7 +419,7 @@ export default function App() {
       const next = !prev;
       setNotice(
         next
-          ? "Önálló AI működés bekapcsolva: a TAMÁS AI és a TAMÁS TRADER előkészítheti az XAUUSD elemzéseket. Az éles MT5 pozíciónyitás biztonsági zárolás alatt áll."
+          ? "Önálló AI működés bekapcsolva: a TAMÁS AI hozzáfér az alkalmazás eszközeihez. Éles MT5 kereskedés csak érvényes szerveroldali biztonsági kapuval indulhat."
           : "Önálló AI működés kikapcsolva."
       );
       return next;
@@ -912,7 +912,7 @@ export default function App() {
             </div>
             <h1 className="hidden md:block font-display text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
               {activeWorkspace === "trading"
-                ? "TAMÁS AI · TAMÁS TRADER (XAUUSD)"
+                ? "TAMÁS AI · XAUUSD Kereskedés"
                 : activeConversation
                 ? activeConversation.title
                 : "TAMÁS AI"}
@@ -954,7 +954,7 @@ export default function App() {
               onClick={() =>
                 setActiveWorkspace((w) => (w === "chat" ? "trading" : "chat"))
               }
-              className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[40px] px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeWorkspace === "trading"
                   ? "border-orange-300 dark:border-orange-700 bg-orange-50 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300"
                   : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-orange-300 dark:hover:border-orange-700 text-slate-700 dark:text-slate-200"
@@ -968,7 +968,7 @@ export default function App() {
               ) : (
                 <>
                   <CandlestickChart className="w-4 h-4 text-orange-500" />
-                  <span className="hidden sm:inline">TAMÁS TRADER</span>
+                  <span className="hidden sm:inline">XAUUSD Modul</span>
                 </>
               )}
             </button>

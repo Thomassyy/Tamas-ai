@@ -3,7 +3,6 @@ import express from "express";
 import type { Request, Response } from "express";
 import path from "path";
 import fs from "fs";
-import crypto from "crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 import type { Content, FunctionDeclaration, Part } from "@google/genai";
 
@@ -16,13 +15,10 @@ const IMMUTABLE_TRADING_RULES = Object.freeze({
   maxRiskPerTradePercent: 5,
   maxTotalOpenRiskPercent: 5,
   maxDailyLossPercent: 20,
-  minRiskReward: 2,
-  autoSelectTakeProfit: true,
   aiCanModifyLimits: false,
   preventDuplicateSignals: true,
   monitorCorrelatedRisk: true,
   requireStopLoss: true,
-  liveTradingHardLocked: true,
 });
 
 const ai = new GoogleGenAI({
@@ -174,7 +170,6 @@ function checkMt5LiveSecurityGate() {
   }
 
   const liveSafetyGatePassed =
-    !IMMUTABLE_TRADING_RULES.liveTradingHardLocked &&
     bridgeUrlConfigured &&
     bridgeUrlValid &&
     bridgeTokenConfigured &&
@@ -191,60 +186,12 @@ function checkMt5LiveSecurityGate() {
   };
 }
 
-interface Win11RobotSnapshot {
-  terminalName: string;
-  broker: string;
-  accountMode: string;
-  symbol: string;
-  openPositionsCount: number;
-}
-
-const win11BridgeState: {
-  lastHeartbeatAt: number | null;
-  lastSnapshot: Win11RobotSnapshot | null;
-} = {
-  lastHeartbeatAt: null,
-  lastSnapshot: null,
-};
-
-function verifyBridgeBearerToken(req: Request): boolean {
-  const configuredToken = (process.env.VANTAGE_MT5_BRIDGE_TOKEN ?? "").trim();
-  if (!configuredToken) return false;
-  const authHeader = req.headers.authorization ?? "";
-  if (!authHeader.startsWith("Bearer ")) return false;
-  const providedToken = authHeader.slice(7).trim();
-  if (!providedToken) return false;
-
-  const expectedHash = crypto.createHash("sha256").update(configuredToken).digest();
-  const providedHash = crypto.createHash("sha256").update(providedToken).digest();
-  return crypto.timingSafeEqual(expectedHash, providedHash);
-}
-
-function computeAutoTakeProfitServer(
-  direction: string,
-  entryPrice: number,
-  stopLoss: number,
-  targetRatio: number = IMMUTABLE_TRADING_RULES.minRiskReward
-): number {
-  const safeRatio = Math.max(targetRatio, IMMUTABLE_TRADING_RULES.minRiskReward);
-  const slDist = direction === "BUY" ? entryPrice - stopLoss : stopLoss - entryPrice;
-  if (!Number.isFinite(entryPrice) || !Number.isFinite(stopLoss) || slDist <= 0) {
-    return 0;
-  }
-  const tp =
-    direction === "BUY"
-      ? entryPrice + slDist * safeRatio
-      : entryPrice - slDist * safeRatio;
-  return Number(tp.toFixed(2));
-}
-
 function validateOrderServerSide(params: {
   symbol?: string;
   direction?: string;
   entryPrice?: number;
   stopLoss?: number;
   takeProfit?: number;
-  targetRiskReward?: number;
   riskPercent?: number;
   todayLossPercent?: number;
   signalId?: string;
@@ -254,8 +201,7 @@ function validateOrderServerSide(params: {
   const direction = String(params.direction ?? "").toUpperCase();
   const entryPrice = Number(params.entryPrice);
   const stopLoss = Number(params.stopLoss);
-  const rawTakeProfit = Number(params.takeProfit);
-  const requestedRatio = Number(params.targetRiskReward);
+  const takeProfit = Number(params.takeProfit);
   const riskPercent = Number(params.riskPercent);
   const todayLossPercent = Number(params.todayLossPercent ?? 0);
   const signalId = typeof params.signalId === "string" ? params.signalId.trim() : "";
@@ -397,70 +343,22 @@ function validateOrderServerSide(params: {
       : `A napi ${IMMUTABLE_TRADING_RULES.maxDailyLossPercent}%-os maximális veszteség elérve vagy túllépve — új pozíció tiltva.`,
   });
 
-  let effectiveTakeProfit =
-    Number.isFinite(rawTakeProfit) && rawTakeProfit > 0 ? rawTakeProfit : 0;
-  let autoSelectedTp = false;
-
-  if (effectiveTakeProfit <= 0 && validEntry && validSlNumber && slDirectionalOk) {
-    const ratio =
-      Number.isFinite(requestedRatio) &&
-      requestedRatio >= IMMUTABLE_TRADING_RULES.minRiskReward
-        ? requestedRatio
-        : IMMUTABLE_TRADING_RULES.minRiskReward;
-    effectiveTakeProfit = computeAutoTakeProfitServer(
-      direction,
-      entryPrice,
-      stopLoss,
-      ratio
-    );
-    autoSelectedTp = effectiveTakeProfit > 0;
-  }
-
-  const tpDirectionOk =
-    effectiveTakeProfit > 0 &&
-    (direction === "BUY"
-      ? effectiveTakeProfit > entryPrice
-      : direction === "SELL"
-      ? effectiveTakeProfit < entryPrice
-      : false);
-
-  const slDist =
-    direction === "BUY" ? entryPrice - stopLoss : stopLoss - entryPrice;
-  const tpDist =
-    direction === "BUY"
-      ? effectiveTakeProfit - entryPrice
-      : entryPrice - effectiveTakeProfit;
-  const riskRewardRatio =
-    validEntry && validSlNumber && slDist > 0 && tpDist > 0
-      ? Number((tpDist / slDist).toFixed(2))
-      : 0;
-
-  const rrOk =
-    validEntry &&
-    validSlNumber &&
-    slDirectionalOk &&
-    tpDirectionOk &&
-    riskRewardRatio >= IMMUTABLE_TRADING_RULES.minRiskReward;
-
+  const tpOk =
+    !Number.isFinite(takeProfit) ||
+    takeProfit <= 0 ||
+    (direction === "BUY" ? takeProfit > entryPrice : takeProfit < entryPrice);
   checks.push({
-    name: `Take Profit és min. 1:${IMMUTABLE_TRADING_RULES.minRiskReward} kockázat/nyereség arány`,
-    passed: rrOk,
-    message: rrOk
-      ? autoSelectedTp
-        ? `Automatikusan választott Take Profit: ${effectiveTakeProfit} (R:R = 1:${riskRewardRatio}).`
-        : `Érvényes Take Profit: ${effectiveTakeProfit} (R:R = 1:${riskRewardRatio}, min. 1:${IMMUTABLE_TRADING_RULES.minRiskReward} teljesül).`
-      : !tpDirectionOk
-      ? "A Take Profit szint érvénytelen vagy ellentétes az ügylet irányával."
-      : `A kockázat/nyereség arány (1:${riskRewardRatio}) nem éri el a kötelező minimum 1:${IMMUTABLE_TRADING_RULES.minRiskReward} értéket.`,
+    name: "Take Profit összhang",
+    passed: tpOk,
+    message: tpOk
+      ? "A Take Profit szint összhangban van az iránnyal."
+      : "A Take Profit szint ellentétes az ügylet irányával.",
   });
 
   return {
     passedAll: checks.every((c) => c.passed),
     checks,
     projectedTotalOpenRisk,
-    effectiveTakeProfit,
-    autoSelectedTp,
-    riskRewardRatio,
   };
 }
 
@@ -469,14 +367,6 @@ async function executeMt5BridgeOrder(
   payload: Record<string, unknown>,
   autonomousEnabled: boolean
 ): Promise<{ executed: boolean; status: string; bridgeResponse?: unknown }> {
-  if (IMMUTABLE_TRADING_RULES.liveTradingHardLocked) {
-    return {
-      executed: false,
-      status:
-        "Az éles MT5 kereskedés jelenleg központilag tiltva van az előkészítési fázisban (most még nem nyithat és nem zárhat valódi pozíciót).",
-    };
-  }
-
   if (!autonomousEnabled) {
     return {
       executed: false,
@@ -626,7 +516,7 @@ const TAMAS_AI_TOOLS: FunctionDeclaration[] = [
   {
     name: "run_strategy_backtest",
     description:
-      "Előzetesen leteszteli a kereskedési stratégia módosításait a naplózott XAUUSD ügyleteken (a 5% kockázati, min. 1:2 kockázat/nyereség és 20% napi veszteségi limitek tiszteletben tartásával).",
+      "Előzetesen leteszteli a kereskedési stratégia módosításait a naplózott XAUUSD ügyleteken (a 5% kockázati és 20% napi veszteségi limitek tiszteletben tartásával).",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -634,36 +524,25 @@ const TAMAS_AI_TOOLS: FunctionDeclaration[] = [
           type: Type.NUMBER,
           description: "Kockázat ügyletenként (max 5%).",
         },
-        minRiskReward: {
-          type: Type.NUMBER,
-          description: "Minimum kockázat/nyereség arány (legalább 2.0).",
-        },
+        minRiskReward: { type: Type.NUMBER },
         preventDuplicateSignals: { type: Type.BOOLEAN },
         monitorCorrelatedExposure: { type: Type.BOOLEAN },
         excludeMistakeTrades: { type: Type.BOOLEAN },
       },
-      required: ["riskPerTradePercent"],
+      required: ["riskPerTradePercent", "minRiskReward"],
     },
   },
   {
     name: "open_xau_position",
     description:
-      "Önállóan ellenőrzi és megnyitja az XAUUSD kereskedési pozíciót a csatlakoztatott Vantage MT5 számlán külön jóváhagyás nélkül. Ha a takeProfit nincs megadva, a rendszer automatikusan választja ki legalább 1:2 kockázat/nyereség aránnyal. Kötelező a Stop Loss, a min. 1:2 R:R, max. 5% egyedi/összesített kockázat és max. 20% napi veszteséglimit.",
+      "Önállóan ellenőrzi és megnyitja az XAUUSD kereskedési pozíciót a csatlakoztatott Vantage MT5 számlán külön jóváhagyás nélkül, HA az önálló működés aktív, a biztonsági feltételek teljesülnek, és a kötelező Stop Loss + max 5% együttes kockázat + 20% napi veszteséglimit + jelzés-egyediség szabályok maradéktalanul teljesülnek.",
     parameters: {
       type: Type.OBJECT,
       properties: {
         direction: { type: Type.STRING, description: "'BUY' vagy 'SELL'" },
         entryPrice: { type: Type.NUMBER },
-        stopLoss: { type: Type.NUMBER, description: "Kötelező Stop Loss ár." },
-        takeProfit: {
-          type: Type.NUMBER,
-          description:
-            "Opcionális Take Profit ár (ha nincs megadva, a szerver automatikusan választja min. 1:2 R:R-rel).",
-        },
-        targetRiskReward: {
-          type: Type.NUMBER,
-          description: "Opcionális cél R:R arány (legalább 2.0, alapértelmezett 2.0).",
-        },
+        stopLoss: { type: Type.NUMBER },
+        takeProfit: { type: Type.NUMBER },
         riskPercent: { type: Type.NUMBER, description: "Legfeljebb 5%" },
         signalId: {
           type: Type.STRING,
@@ -817,17 +696,6 @@ async function executeAutonomousTool(
         };
       }
 
-      const rawTp = Number(args.takeProfit ?? 0);
-      const effectiveTakeProfit =
-        Number.isFinite(rawTp) && rawTp > 0
-          ? rawTp
-          : computeAutoTakeProfitServer(
-              direction,
-              entryPrice,
-              stopLoss,
-              IMMUTABLE_TRADING_RULES.minRiskReward
-            );
-
       const todayStr = new Date().toISOString().slice(0, 10);
       const tradeRecord = {
         id: `ai_trade_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -835,7 +703,7 @@ async function executeAutonomousTool(
         direction,
         entryPrice,
         stopLoss,
-        takeProfit: effectiveTakeProfit,
+        takeProfit: Number.isFinite(takeProfit) && takeProfit > 0 ? takeProfit : 0,
         riskPercent,
         pnlAmount,
         pnlPercent,
@@ -865,10 +733,7 @@ async function executeAutonomousTool(
         Math.max(requestedRisk, 0.5),
         IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent
       );
-      const minRR = Math.max(
-        Number(args.minRiskReward ?? IMMUTABLE_TRADING_RULES.minRiskReward),
-        IMMUTABLE_TRADING_RULES.minRiskReward
-      );
+      const minRR = Math.max(Number(args.minRiskReward ?? 1.5), 0.5);
       const preventDup = args.preventDuplicateSignals !== false;
       const monitorCorr = args.monitorCorrelatedExposure !== false;
       const excludeMistakes = Boolean(args.excludeMistakeTrades);
@@ -961,7 +826,6 @@ async function executeAutonomousTool(
         entryPrice: Number(args.entryPrice),
         stopLoss: Number(args.stopLoss),
         takeProfit: Number(args.takeProfit ?? 0),
-        targetRiskReward: Number(args.targetRiskReward ?? IMMUTABLE_TRADING_RULES.minRiskReward),
         riskPercent: Number(args.riskPercent),
         todayLossPercent,
         signalId: String(args.signalId ?? ""),
@@ -996,9 +860,7 @@ async function executeAutonomousTool(
           direction: String(args.direction ?? "").toUpperCase(),
           entryPrice: Number(args.entryPrice),
           stopLoss: Number(args.stopLoss),
-          takeProfit: validation.effectiveTakeProfit,
-          autoSelectedTakeProfit: validation.autoSelectedTp,
-          riskRewardRatio: validation.riskRewardRatio,
+          takeProfit: Number(args.takeProfit ?? 0),
           riskPercent: Number(args.riskPercent),
           signalId: String(args.signalId ?? ""),
           rationale: String(args.rationale ?? ""),
@@ -1011,21 +873,18 @@ async function executeAutonomousTool(
         payload: {
           actionType: execResult.executed ? "mt5_open" : "mt5_blocked",
           summary: execResult.executed
-            ? `MT5 pozíció nyitva: XAUUSD ${String(args.direction ?? "")} @ ${String(args.entryPrice ?? "")} (TP: ${validation.effectiveTakeProfit}, 1:${validation.riskRewardRatio})`
-            : `MT5 pozíciónyitás várakoztatva/blokkolva: ${String(args.direction ?? "")} (TP: ${validation.effectiveTakeProfit}, 1:${validation.riskRewardRatio})`,
+            ? `MT5 pozíció nyitva: XAUUSD ${String(args.direction ?? "")} @ ${String(args.entryPrice ?? "")}`
+            : `MT5 pozíciónyitás várakoztatva/blokkolva: ${String(args.direction ?? "")}`,
           details: execResult.status,
         },
       });
       toolTraces.push(
         execResult.executed
-          ? `MT5 XAUUSD ${String(args.direction ?? "")} pozíció megnyitva (1:${validation.riskRewardRatio})`
+          ? `MT5 XAUUSD ${String(args.direction ?? "")} pozíció megnyitva`
           : "MT5 biztonsági kapu ellenőrzése (nyitás blokkolva)"
       );
       return {
         riskPassed: true,
-        effectiveTakeProfit: validation.effectiveTakeProfit,
-        autoSelectedTakeProfit: validation.autoSelectedTp,
-        riskRewardRatio: validation.riskRewardRatio,
         checks: validation.checks,
         ...execResult,
       };
@@ -1083,10 +942,10 @@ function buildSystemInstruction(mode: AssistantMode, autonomousEnabled: boolean)
     "Te egy modern, barátságos, megbízható és intelligens magyar nyelvű AI-asszisztens vagy, aki önállóan is képes használni az alkalmazás beépített eszközeit.",
     "Mindig természetes, helyes, választékos magyar nyelven válaszolj, hacsak a felhasználó kifejezetten nem kér más nyelvet.",
     "Ha a felhasználó korábbi beszélgetésekre, XAUUSD kereskedési naplóra, statisztikákra, tanulságokra, grafikon/piaci elemzésre vagy pozíciókezelésre kérdez rá, használd a rendelkezésedre álló eszközöket (get_past_conversations, get_trading_journal_and_stats, get_retained_lessons, save_trading_lesson, log_xau_trade, run_strategy_backtest, open_xau_position, close_xau_position).",
-    `Az önálló működési mód állapota jelenleg: ${autonomousEnabled ? "BEKAPCSOLVA (a TAMÁS TRADER modulban előkészítő és elemző eszközöket használhatsz, de éles MT5 pozíció jelenleg zárolva van)" : "KIKAPCSOLVA (elemzésekhez és olvasáshoz használhatod az eszközöket)"}.`,
-    "MEGVÁLTOZTATHATATLAN BIZTONSÁGI ÉS KOCKÁZATI SZABÁLYOK: Soha ne lépd túl és soha ne módosítsd a limiteket! Automatikusan választott dinamikus Stop Loss és Take Profit; kötelező a Stop Loss minden pozíciónál; minimum 1:2 kockázat/nyereség arány kötelező; több különálló pozíció nyitható; egy pozíció tervezett kockázata legfeljebb 5%; az összes nyitott pozíció együttes kockázata legfeljebb 5%; a napi maximális veszteség 20%; azonos jelzésre tilos dupla pozíciót nyitni; az összefüggő pozíciók kockázatát együtt kell figyelni. Az éles MT5 kereskedés jelenleg előkészítési fázisban van és zárolt (most még ne nyisson valódi pozíciót).",
+    `Az önálló működési mód állapota jelenleg: ${autonomousEnabled ? "BEKAPCSOLVA (külön jóváhagyás nélkül elindíthatod a műveleteket, ha minden biztonsági feltétel teljesül)" : "KIKAPCSOLVA (elemzésekhez és olvasáshoz használhatod az eszközöket, de éles MT5 pozíciónyitást csak bekapcsolt önálló mód + aktív biztonsági feltételek mellett végezhetsz)"}.`,
+    "MEGVÁLTOZTATHATATLAN BIZTONSÁGI ÉS KOCKÁZATI SZABÁLYOK: Soha ne lépd túl és soha ne módosítsd a limiteket! Kötelező a Stop Loss minden pozíciónál; egy pozíció kockázata legfeljebb 5%; az összes nyitott pozíció együttes kockázata legfeljebb 5%; a napi maximális veszteség 20%; azonos jelzésre tilos dupla pozíciót nyitni; az összefüggő pozíciók kockázatát együtt kell figyelni.",
     "Ha a felhasználó képgenerálást vagy új kép rajzolását kéri, udvariasan és egyértelműen jelezd neki, hogy a TAMÁS AI ingyenes alapváltozatában a képgenerálás jelenleg nem aktív, mert a képgeneráló modellek fizetős API-kulcsot igényelnek.",
-    "Szigorúan tilos kitalált, becsült vagy hamis piaci adatokat, árfolyamokat vagy végrehajtott MT5 megbízásokat megadni! Ha nem áll rendelkezésre valódi adat, közöld egyértelműen.",
+    "Soha ne találj ki hamis adatokat vagy végrehajtott MT5 megbízásokat; mindig a tool válaszaiban szereplő valós eredményt közöld.",
   ].join(" ");
 
   switch (mode) {
@@ -1482,17 +1341,14 @@ async function startServer() {
 
     res.json({
       symbol: IMMUTABLE_TRADING_RULES.symbol,
-      autoTradingEnabled: false,
+      autoTradingEnabled: gate.liveSafetyGatePassed,
       liveSafetyGatePassed: gate.liveSafetyGatePassed,
-      liveTradingHardLocked: IMMUTABLE_TRADING_RULES.liveTradingHardLocked,
       bridgeUrlConfigured: gate.bridgeUrlConfigured,
       bridgeUrlValid: gate.bridgeUrlValid,
       bridgeTokenConfigured: gate.bridgeTokenConfigured,
       autotradeReadyFlag: gate.autotradeReadyFlag,
       guardrails: {
         requireStopLoss: IMMUTABLE_TRADING_RULES.requireStopLoss,
-        autoSelectTakeProfit: IMMUTABLE_TRADING_RULES.autoSelectTakeProfit,
-        minRiskReward: IMMUTABLE_TRADING_RULES.minRiskReward,
         maxPositionCountLimit: IMMUTABLE_TRADING_RULES.maxPositionCountLimit,
         maxRiskPerTradePercent: IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent,
         maxTotalOpenRiskPercent: IMMUTABLE_TRADING_RULES.maxTotalOpenRiskPercent,
@@ -1502,61 +1358,43 @@ async function startServer() {
         monitorCorrelatedRisk: IMMUTABLE_TRADING_RULES.monitorCorrelatedRisk,
       },
       architectureNotes: [
-        "Éles MT5 kereskedési zár aktív: a TAMÁS TRADER előkészítő és elemző fázisban fut, ezért valódi pozíciót jelenleg nem nyit a számlán.",
-        "Windows 11 Vantage MT5 robot kapcsolat: külön szerveroldali Bearer-tokenes csatornán keresztül (/api/trader/win11-bridge/heartbeat és /poll-signals), jelszavak UI-beli vagy GitHub-beli tárolása nélkül.",
-        "Dinamikus Stop Loss és Take Profit: minden felismert vételi/eladási lehetőséghez a piaci struktúra alapján meghatározott SL/TP tartozik, kötelező minimum 1:2 kockázat/nyereség aránnyal.",
-        "Több pozíció nyitásának lehetősége: nincs előre rögzített darabszám-korlát, amíg az egyedi és összesített nyitott kockázat <= 5%, a napi veszteség < 20%.",
+        "Önálló működés esetén a TAMÁS AI hozzáfér a korábbi beszélgetésekhez, a kereskedési naplóhoz, a megőrzött tanulságokhoz, valamint elemezheti a feltöltött grafikonokat és piaci adatokat.",
+        "Nincs előre rögzített maximális pozíciószám: a TAMÁS AI több különálló XAUUSD jelzésre is nyithat vagy zárhat pozíciót külön jóváhagyás nélkül, ha a szerveroldali biztonsági feltételek teljesülnek.",
+        "A valós Vantage MT5 végrehajtás kizárólag akkor aktív, ha a szerveroldali Secrets panelen érvényes HTTPS VANTAGE_MT5_BRIDGE_URL, VANTAGE_MT5_BRIDGE_TOKEN és VANTAGE_MT5_AUTOTRADE_READY=\"true\" is be van állítva.",
+        "A kockázati limiteket (max. 5% egyedi/összesített nyitott kockázat, kötelező Stop Loss, max. 20% napi veszteség) a szerver minden végrehajtás előtt kikényszeríti, és az AI sosem módosíthatja.",
       ],
       securityChecklist: [
-        {
-          id: "live-hard-lock",
-          label: "Éles MT5 kereskedés előkészítési védelem (valós nyitás tiltva)",
-          passed: true,
-          detail:
-            "A szerver központilag tiltja a valódi megbízások indítását az előkészítési fázisban; minden jelzés csak ellenőrzött teszt/előkészített állapotba kerül.",
-        },
         {
           id: "no-ui-secrets",
           label: "Nincs jelszó vagy titkos kulcs bekérés a felületen",
           passed: true,
-          detail:
-            "A felület nem kér be és nem tárol Vantage MT5 jelszót vagy Bridge titkot; a robot hitelesítése kizárólag szerveroldali környezeti változóval történik.",
-        },
-        {
-          id: "auto-tp-and-rr",
-          label: "Dinamikus Stop Loss / Take Profit és min. 1:2 kockázat/nyereség arány",
-          passed: true,
-          detail:
-            "Minden pozíciónál kötelező a Stop Loss és legalább az 1:2 kockázat/nyereség arány; az AI semmilyen körülmények között nem módosíthatja.",
+          detail: "A felület nem kér be és nem tárol Vantage belépési jelszót vagy API titkot.",
         },
         {
           id: "aggregate-open-risk",
-          label: "Ügyletenként és összesen max. 5% kockázat (AI által nem módosítható)",
+          label: "Összes nyitott pozíció együttes kockázata <= 5% (AI által nem módosítható)",
           passed: true,
-          detail:
-            "Több pozíció is nyitható darabszám-korlát nélkül, de a nyitott pozíciók tervezett és összevont Stop Loss kockázata sosem lépheti túl az 5%-ot.",
+          detail: "Nincs darabszám-korlát, de a nyitott pozíciók összevont Stop Loss kockázata sosem lépheti túl a számlaegyenleg 5%-át.",
         },
         {
           id: "immutable-daily-loss",
           label: "20%-os napi maximális veszteségkorlát zárolva",
           passed: true,
-          detail:
-            "Szerveroldali megváltoztathatatlan konstans; egyetlen kockázati limitet sem módosíthat az AI.",
+          detail: "Szerveroldali megváltoztathatatlan konstans; egyetlen kockázati limitet sem módosíthat az AI.",
         },
         {
           id: "duplicate-and-correlation",
           label: "Dupla jelzés tiltása és összefüggő pozíciók figyelése",
           passed: true,
-          detail:
-            "Azonos jelzésre nem nyit felesleges második pozíciót, és összevontan figyeli az egyirányú XAUUSD kitettséget.",
+          detail: "Azonos jelzésre nem nyit felesleges második pozíciót, és összevontan figyeli az egyirányú XAUUSD kitettséget.",
         },
         {
           id: "bridge-env",
-          label: "Windows 11 Vantage MT5 szerveroldali Bridge előkészítés",
-          passed: gate.bridgeTokenConfigured,
-          detail: gate.bridgeTokenConfigured
-            ? "A VANTAGE_MT5_BRIDGE_TOKEN be van állítva a szerveren; a Windows 11 MT5 robot hitelesítetten csatlakozhat előkészítő módban."
-            : "A Windows 11 MT5 robot hitelesítéséhez állítsd be a VANTAGE_MT5_BRIDGE_TOKEN titkot a szerver Secrets paneljén.",
+          label: "Valódi Vantage MT5 Bridge HTTPS + Token + Ready ellenőrzés",
+          passed: gate.liveSafetyGatePassed,
+          detail: gate.liveSafetyGatePassed
+            ? "Minden szerveroldali MT5 Bridge feltétel teljesült — önálló végrehajtás engedélyezve az aktivált önálló módban."
+            : "A szerveroldali MT5 Bridge még nincs élesítve (hiányzó VANTAGE_MT5_BRIDGE_URL / TOKEN / VANTAGE_MT5_AUTOTRADE_READY=\"true\"), ezért valós MT5 megbízások biztonsági blokkolás alatt állnak.",
         },
       ],
     });
@@ -1569,7 +1407,6 @@ async function startServer() {
       entryPrice?: number;
       stopLoss?: number;
       takeProfit?: number;
-      targetRiskReward?: number;
       riskPercent?: number;
       todayLossPercent?: number;
       signalId?: string;
@@ -1580,354 +1417,11 @@ async function startServer() {
 
     res.json({
       approvedForDryRun: validation.passedAll,
-      autoExecutionAllowed: false,
-      effectiveTakeProfit: validation.effectiveTakeProfit,
-      autoSelectedTp: validation.autoSelectedTp,
-      riskRewardRatio: validation.riskRewardRatio,
+      autoExecutionAllowed: checkMt5LiveSecurityGate().liveSafetyGatePassed,
       checks: validation.checks,
       summary: validation.passedAll
-        ? `Minden kockázati szabály teljesült (Take Profit: ${validation.effectiveTakeProfit}, R:R = 1:${validation.riskRewardRatio}). Valós MT5 megbízás jelenleg központilag zárolva van.`
-        : "A megbízás elutasítva a kötelező Stop Loss, min. 1:2 R:R, kockázat- vagy korrelációvédelem miatt.",
-    });
-  });
-
-  app.post("/api/trader/scan-setups", async (req: Request, res: Response) => {
-    if (!process.env.GEMINI_API_KEY) {
-      res.status(503).json({
-        error: "A GEMINI_API_KEY nincs beállítva a szerveren.",
-      });
-      return;
-    }
-
-    const body = req.body as {
-      chartImage?: { mimeType: string; dataBase64: string } | null;
-      marketDataText?: string;
-      marketDataFileName?: string;
-      marketDataFileContent?: string;
-      riskPerTradePercent?: number;
-      openPositions?: OpenPositionLike[];
-      todayLossPercent?: number;
-      lessons?: LessonLike[];
-    };
-
-    const chartImage = body.chartImage ?? null;
-    const marketDataText = String(body.marketDataText ?? "").trim();
-    const marketDataFileName = String(body.marketDataFileName ?? "").trim();
-    const marketDataFileContent = String(body.marketDataFileContent ?? "").trim();
-    const requestedRisk = Number(body.riskPerTradePercent ?? 2.5);
-    const safeDefaultRisk = Math.min(
-      Math.max(Number.isFinite(requestedRisk) ? requestedRisk : 2.5, 0.5),
-      IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent
-    );
-    const todayLossPercent = Number(body.todayLossPercent ?? 0);
-    const initialOpenPositions = Array.isArray(body.openPositions)
-      ? body.openPositions.slice(0, 50)
-      : [];
-    const lessons = Array.isArray(body.lessons) ? body.lessons.slice(0, 30) : [];
-
-    if (!chartImage?.dataBase64 && !marketDataText && !marketDataFileContent) {
-      res.status(400).json({
-        error:
-          "Valós XAUUSD grafikon képet vagy valódi piaci adatot (.csv/.json/.txt vagy árfolyamszöveg) kell megadnod az elemzéshez.",
-      });
-      return;
-    }
-
-    if (chartImage) {
-      if (
-        !chartImage.mimeType ||
-        !["image/png", "image/jpeg", "image/webp"].includes(chartImage.mimeType)
-      ) {
-        res.status(400).json({
-          error: "A grafikon kép csak PNG, JPG vagy WEBP formátumú lehet.",
-        });
-        return;
-      }
-      if (chartImage.dataBase64 && chartImage.dataBase64.length > 10_000_000) {
-        res.status(400).json({ error: "A grafikon kép túl nagy (max. 7 MB)." });
-        return;
-      }
-    }
-
-    const parts: Part[] = [];
-    if (chartImage?.dataBase64) {
-      parts.push({
-        inlineData: {
-          mimeType: chartImage.mimeType,
-          data: chartImage.dataBase64,
-        },
-      });
-    }
-
-    const promptLines = [
-      "Elemezd a mellékelt VALÓDI XAUUSD grafikont és/vagy piaci adatokat a TAMÁS TRADER modul számára magyar nyelven.",
-      "KRITIKUS SZABÁLYOK:",
-      "1. SOHA ne találj ki, ne generálj hasraütésszerű vagy hamis árakat! Csak a ténylegesen olvasható grafikon-értékekből vagy a megadott piaci adatokból dolgozz.",
-      "2. Ha a kép vagy szöveg nem tartalmaz egyértelmű, valós XAUUSD árszinteket/szerkezetet, állítsd a dataSufficient mezőt false-ra, adj meg pontos okot az insufficientDataReason mezőben, és az opportunities tömb legyen üres!",
-      "3. Ha a valódi adatok alapján tiszta vételi (BUY) vagy eladási (SELL) lehetőség látszik (akár több különálló jelzés is), határozd meg:",
-      "   - pontos belépő árat (entryPrice),",
-      "   - dinamikus Stop Loss-t (stopLoss) a struktúra/volatilitás alapján (dynamicSlRationale indoklással),",
-      "   - dinamikus Take Profit-ot (takeProfit) legalább 1:2 kockázat/nyereség aránnyal (dynamicTpRationale indoklással),",
-      `   - tervezett kockázatot legfeljebb ${safeDefaultRisk}% értékben (de soha ne lépje túl az 5%-ot),`,
-      "   - egyedi signalId azonosítót minden lehetőséghez.",
-      marketDataFileContent
-        ? `Feltöltött piaci adatfájl (${marketDataFileName || "adatfájl"}):\n${marketDataFileContent.slice(0, 80000)}`
-        : "",
-      marketDataText ? `Megadott valódi piaci adatok / szintek:\n${marketDataText.slice(0, 15000)}` : "",
-      lessons.length > 0
-        ? `Korábbi megőrzött kereskedési tanulságok (vedd figyelembe a belépések szűrésénél):\n${JSON.stringify(lessons)}`
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-
-    parts.push({ text: promptLines });
-
-    try {
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents: [{ role: "user", parts }],
-        config: {
-          systemInstruction:
-            "Te a TAMÁS TRADER önálló XAUUSD piacelemző modulja vagy. Szigorúan csak a felhasználó által feltöltött valódi grafikonon vagy valódi adatokban szereplő árakat használhatod. Tilos adatokat kitalálni. Kötelező a dinamikus Stop Loss, a minimum 1:2 Take Profit és a max. 5% kockázati keret tiszteletben tartása.",
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              dataSufficient: {
-                type: Type.BOOLEAN,
-                description:
-                  "True, ha tényleges, egyértelmű XAUUSD áradatok láthatók a képen vagy szövegben. False, ha nem olvasható ki valós ár.",
-              },
-              insufficientDataReason: {
-                type: Type.STRING,
-                description: "Ha dataSufficient=false, mi hiányzik a valódi elemzéshez.",
-              },
-              marketSummary: {
-                type: Type.STRING,
-                description: "A valós XAUUSD piaci helyzet szakmai összefoglalása magyarul.",
-              },
-              trendBias: {
-                type: Type.STRING,
-                description: "Pl. 'Emelkedő szerkezet', 'Csökkenő szerkezet', 'Oldalazás' vagy 'Nem egyértelmű'.",
-              },
-              volatilityAssessment: {
-                type: Type.STRING,
-                description: "A látható volatilitás és javasolt dinamikus SL/TP távolság értékelése.",
-              },
-              opportunities: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    signalId: { type: Type.STRING },
-                    direction: { type: Type.STRING, description: "'BUY' vagy 'SELL'" },
-                    entryPrice: { type: Type.NUMBER },
-                    stopLoss: { type: Type.NUMBER },
-                    takeProfit: { type: Type.NUMBER },
-                    riskPercent: { type: Type.NUMBER },
-                    dynamicSlRationale: { type: Type.STRING },
-                    dynamicTpRationale: { type: Type.STRING },
-                    setupReason: { type: Type.STRING },
-                  },
-                },
-              },
-            },
-          },
-        },
-      });
-
-      const rawJson = (response.text ?? "{}").trim();
-      const parsed = JSON.parse(rawJson) as {
-        dataSufficient?: boolean;
-        insufficientDataReason?: string;
-        marketSummary?: string;
-        trendBias?: string;
-        volatilityAssessment?: string;
-        opportunities?: {
-          signalId?: string;
-          direction?: string;
-          entryPrice?: number;
-          stopLoss?: number;
-          takeProfit?: number;
-          riskPercent?: number;
-          dynamicSlRationale?: string;
-          dynamicTpRationale?: string;
-          setupReason?: string;
-        }[];
-      };
-
-      const dataSufficient = Boolean(parsed.dataSufficient);
-      const rawOpportunities =
-        dataSufficient && Array.isArray(parsed.opportunities)
-          ? parsed.opportunities.slice(0, 8)
-          : [];
-
-      const rollingOpenPositions: OpenPositionLike[] = [...initialOpenPositions];
-      const validatedOpportunities = rawOpportunities.map((opp, idx) => {
-        const dir = String(opp.direction ?? "").toUpperCase() === "SELL" ? "SELL" : "BUY";
-        const entry = Number(opp.entryPrice);
-        const sl = Number(opp.stopLoss);
-        const tp = Number(opp.takeProfit ?? 0);
-        const risk = Math.min(
-          Math.max(Number(opp.riskPercent ?? safeDefaultRisk) || safeDefaultRisk, 0.1),
-          IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent
-        );
-        const sigId =
-          typeof opp.signalId === "string" && opp.signalId.trim()
-            ? opp.signalId.trim().slice(0, 48)
-            : `TRADER_${Date.now().toString().slice(-4)}_${idx + 1}`;
-
-        const validation = validateOrderServerSide({
-          symbol: "XAUUSD",
-          direction: dir,
-          entryPrice: entry,
-          stopLoss: sl,
-          takeProfit: tp,
-          targetRiskReward: IMMUTABLE_TRADING_RULES.minRiskReward,
-          riskPercent: risk,
-          todayLossPercent,
-          signalId: sigId,
-          openPositions: rollingOpenPositions,
-        });
-
-        if (validation.passedAll) {
-          rollingOpenPositions.push({
-            id: `staged_${idx}`,
-            direction: dir,
-            entryPrice: entry,
-            stopLoss: sl,
-            riskPercent: risk,
-            signalId: sigId,
-          });
-        }
-
-        return {
-          id: `opp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-          signalId: sigId,
-          symbol: "XAUUSD" as const,
-          direction: dir as "BUY" | "SELL",
-          entryPrice: Number.isFinite(entry) ? Number(entry.toFixed(2)) : 0,
-          stopLoss: Number.isFinite(sl) ? Number(sl.toFixed(2)) : 0,
-          takeProfit: validation.effectiveTakeProfit,
-          riskPercent: Number(risk.toFixed(2)),
-          riskRewardRatio: validation.riskRewardRatio,
-          dynamicSlRationale: String(
-            opp.dynamicSlRationale ?? "Szerkezeti szinthez igazított dinamikus Stop Loss."
-          ),
-          dynamicTpRationale: String(
-            opp.dynamicTpRationale ??
-              `Dinamikus Take Profit (min. 1:${IMMUTABLE_TRADING_RULES.minRiskReward} R:R).`
-          ),
-          setupReason: String(opp.setupReason ?? "Valós adatokon azonosított XAUUSD belépő."),
-          serverValidated: validation.passedAll,
-          validationChecks: validation.checks,
-          executionStatus: validation.passedAll
-            ? ("ELŐKÉSZÍTVE_TESZT" as const)
-            : ("ELUTASÍTVA" as const),
-          createdAt: Date.now(),
-        };
-      });
-
-      res.json({
-        dataSufficient,
-        insufficientDataReason: parsed.insufficientDataReason || undefined,
-        marketSummary: String(
-          parsed.marketSummary ?? "A megadott adatok értékelése elkészült."
-        ),
-        trendBias: String(parsed.trendBias ?? "Nem meghatározható"),
-        volatilityAssessment: String(
-          parsed.volatilityAssessment ?? "Nincs elég adat a volatilitás becsléséhez."
-        ),
-        opportunities: validatedOpportunities,
-        liveExecutionLocked: IMMUTABLE_TRADING_RULES.liveTradingHardLocked,
-        toolTraces: [
-          "Valós XAUUSD adatok vizsgálata",
-          "Dinamikus SL/TP és min. 1:2 R:R ellenőrzése",
-          "Szerveroldali 5% / 20% kockázatvédelmi szűrés",
-        ],
-      });
-    } catch (err) {
-      console.error("TAMÁS TRADER scan error:", err);
-      const mapped = mapGeminiErrorMessage(err);
-      res.status(mapped.status).json({ error: mapped.message });
-    }
-  });
-
-  app.get("/api/trader/win11-bridge/status", (_req: Request, res: Response) => {
-    const gate = checkMt5LiveSecurityGate();
-    const robotConnected =
-      win11BridgeState.lastHeartbeatAt !== null &&
-      Date.now() - win11BridgeState.lastHeartbeatAt < 120_000;
-
-    res.json({
-      liveTradingAllowed: false,
-      preparationMode: true,
-      bridgeTokenConfigured: gate.bridgeTokenConfigured,
-      bridgeUrlConfigured: gate.bridgeUrlConfigured,
-      bridgeUrlValid: gate.bridgeUrlValid,
-      robotConnected,
-      lastHeartbeatAt: win11BridgeState.lastHeartbeatAt,
-      lastRobotSnapshot: win11BridgeState.lastSnapshot,
-      protocolEndpoints: {
-        heartbeat: "/api/trader/win11-bridge/heartbeat",
-        pollSignals: "/api/trader/win11-bridge/poll-signals",
-        authScheme: "Bearer <VANTAGE_MT5_BRIDGE_TOKEN>",
-      },
-    });
-  });
-
-  app.post("/api/trader/win11-bridge/heartbeat", (req: Request, res: Response) => {
-    if (!verifyBridgeBearerToken(req)) {
-      res.status(401).json({
-        error: "Érvénytelen vagy hiányzó szerveroldali VANTAGE_MT5_BRIDGE_TOKEN.",
-      });
-      return;
-    }
-
-    const body = req.body as {
-      terminalName?: unknown;
-      broker?: unknown;
-      accountMode?: unknown;
-      symbol?: unknown;
-      openPositionsCount?: unknown;
-    };
-
-    const rawCount = Number(body.openPositionsCount ?? 0);
-    win11BridgeState.lastHeartbeatAt = Date.now();
-    win11BridgeState.lastSnapshot = {
-      terminalName: String(body.terminalName ?? "MetaTrader 5 Windows 11").slice(0, 80),
-      broker: String(body.broker ?? "Vantage").slice(0, 60),
-      accountMode: String(body.accountMode ?? "Előkészítő").slice(0, 40),
-      symbol: String(body.symbol ?? "XAUUSD").slice(0, 20),
-      openPositionsCount:
-        Number.isFinite(rawCount) && rawCount >= 0 ? Math.min(rawCount, 100) : 0,
-    };
-
-    res.json({
-      ok: true,
-      preparationMode: true,
-      liveExecutionAllowed: false,
-      message:
-        "Windows 11 MT5 robot kapcsolat rögzítve előkészítő módban. Valós megbízások nyitása jelenleg tiltva.",
-    });
-  });
-
-  app.post("/api/trader/win11-bridge/poll-signals", (req: Request, res: Response) => {
-    if (!verifyBridgeBearerToken(req)) {
-      res.status(401).json({
-        error: "Érvénytelen vagy hiányzó szerveroldali VANTAGE_MT5_BRIDGE_TOKEN.",
-      });
-      return;
-    }
-
-    res.json({
-      ok: true,
-      preparationMode: true,
-      liveExecutionAllowed: false,
-      signals: [],
-      message:
-        "Az éles Vantage MT5 kereskedés jelenleg zárolva van az előkészítési fázisban.",
+        ? "Minden kockázati, jelzés-egyediségi és összefüggési szabály teljesült (tesztüzem). Valós megbízás ebben a tesztelőben nem indul el."
+        : "A megbízás elutasítva a kötelező kockázat- vagy korrelációvédelem miatt.",
     });
   });
 
@@ -1958,9 +1452,8 @@ async function startServer() {
       const prompt = [
         "Elemezd az alábbi naplózott XAUUSD (arany) kereskedési ügyleteket, statisztikákat és korábban megőrzött tanulságokat magyar nyelven.",
         "FONTOS KOCKÁZATI SZABÁLYOK (MEGVÁLTOZTATHATATLAN):",
-        "- Automatikusan választott Take Profit és kötelező minimum 1:2 kockázat/nyereség arány.",
-        "- Több pozíció nyitásának lehetősége (nincs max. pozíciószám-korlát).",
-        "- Ügyletenként legfeljebb 5% tervezett kockázat, és az ÖSSZES nyitott pozíció együttes kockázata sem haladhatja meg az 5%-ot.",
+        "- Nincs előre meghatározott maximális pozíciószám; több különálló jelzésre párhuzamos pozíciók is nyithatók.",
+        "- Egy pozíció tervezett kockázata legfeljebb 5%, és az ÖSSZES nyitott pozíció együttes kockázata sem haladhatja meg az 5%-ot.",
         "- Napi maximális veszteség 20%.",
         "- A kockázati limiteket az AI SOHA nem módosíthatja.",
         "- Minden pozíciónál kötelező a Stop Loss, azonos jelzésre tilos a duplázás, és figyelni kell az összefüggő pozíciók kockázatát.",
@@ -1975,7 +1468,7 @@ async function startServer() {
         contents: prompt,
         config: {
           systemInstruction:
-            "Te a TAMÁS AI XAUUSD kereskedési elemző és tanulási asszisztense vagy. Kizárólag a kapott adatok alapján adj tárgyilagos, szakmai, magyar nyelvű elemzést. Soha ne javasold az 5%-os egyedi/összesített kockázati limit, a 20%-os napi veszteségkorlát vagy a minimum 1:2 kockázat/nyereség arány csökkentését, illetve a Stop Loss elhagyását.",
+            "Te a TAMÁS AI XAUUSD kereskedési elemző és tanulási asszisztense vagy. Kizárólag a kapott adatok alapján adj tárgyilagos, szakmai, magyar nyelvű elemzést. Soha ne javasold a 5%-os egyedi/összesített kockázati limit vagy a 20%-os napi veszteségkorlát növelését, illetve a Stop Loss elhagyását.",
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,

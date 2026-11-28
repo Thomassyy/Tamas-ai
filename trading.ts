@@ -1,7 +1,6 @@
 export const IMMUTABLE_MAX_RISK_PER_TRADE = 5;
 export const IMMUTABLE_MAX_TOTAL_OPEN_RISK = 5;
 export const IMMUTABLE_MAX_DAILY_LOSS = 20;
-export const IMMUTABLE_MIN_RISK_REWARD = 2;
 
 export type TradeDirection = "BUY" | "SELL";
 export type TradingSession = "Ázsia" | "London" | "New York" | "Átfedés (LDN-NY)";
@@ -105,15 +104,12 @@ export interface VantageReadinessResponse {
   symbol: "XAUUSD";
   autoTradingEnabled: boolean;
   liveSafetyGatePassed: boolean;
-  liveTradingHardLocked: boolean;
   bridgeUrlConfigured: boolean;
   bridgeUrlValid: boolean;
   bridgeTokenConfigured: boolean;
   autotradeReadyFlag: boolean;
   guardrails: {
     requireStopLoss: boolean;
-    autoSelectTakeProfit: boolean;
-    minRiskReward: number;
     maxPositionCountLimit: null;
     maxRiskPerTradePercent: number;
     maxTotalOpenRiskPercent: number;
@@ -129,64 +125,6 @@ export interface VantageReadinessResponse {
     passed: boolean;
     detail: string;
   }[];
-}
-
-export interface TraderValidationCheck {
-  name: string;
-  passed: boolean;
-  message: string;
-}
-
-export interface TraderMarketOpportunity {
-  id: string;
-  signalId: string;
-  symbol: "XAUUSD";
-  direction: TradeDirection;
-  entryPrice: number;
-  stopLoss: number;
-  takeProfit: number;
-  riskPercent: number;
-  riskRewardRatio: number;
-  dynamicSlRationale: string;
-  dynamicTpRationale: string;
-  setupReason: string;
-  serverValidated: boolean;
-  validationChecks: TraderValidationCheck[];
-  executionStatus: "ELŐKÉSZÍTVE_TESZT" | "ELUTASÍTVA";
-  createdAt: number;
-}
-
-export interface TraderScanResponse {
-  dataSufficient: boolean;
-  insufficientDataReason?: string;
-  marketSummary: string;
-  trendBias: string;
-  volatilityAssessment: string;
-  opportunities: TraderMarketOpportunity[];
-  liveExecutionLocked: boolean;
-  toolTraces?: string[];
-}
-
-export interface Win11BridgeStatusResponse {
-  liveTradingAllowed: boolean;
-  preparationMode: boolean;
-  bridgeTokenConfigured: boolean;
-  bridgeUrlConfigured: boolean;
-  bridgeUrlValid: boolean;
-  robotConnected: boolean;
-  lastHeartbeatAt: number | null;
-  lastRobotSnapshot: {
-    terminalName: string;
-    broker: string;
-    accountMode: string;
-    symbol: string;
-    openPositionsCount: number;
-  } | null;
-  protocolEndpoints: {
-    heartbeat: string;
-    pollSignals: string;
-    authScheme: string;
-  };
 }
 
 export interface AutonomousActionLog {
