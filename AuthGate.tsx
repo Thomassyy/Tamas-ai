@@ -35,6 +35,22 @@ export function AuthGate({ onAuthenticated, configured }: AuthGateProps) {
     }
   }
 
+  if (!configured) {
+    return (
+      <main className="min-h-dvh flex items-center justify-center bg-slate-50 dark:bg-slate-950 px-5 py-10">
+        <section className="w-full max-w-lg rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 shadow-xl space-y-4">
+          <div className="flex items-center gap-3"><TamasLogo size={44} /><h1 className="text-xl font-bold text-slate-900 dark:text-white">TAMÁS AI belépés beállítása</h1></div>
+          <p className="text-sm text-slate-600 dark:text-slate-300">A szerveren még hiányzik a két titkos környezeti változó. A Render szolgáltatás Environment oldalán add hozzá:</p>
+          <div className="rounded-xl bg-slate-100 dark:bg-slate-950 p-3 text-sm space-y-2">
+            <p><strong>APP_PASSWORD</strong> – legalább 12 karakteres, egyedi belépési jelszó.</p>
+            <p><strong>SESSION_SECRET</strong> – legalább 32 karakteres véletlenszerű titok.</p>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Ezeket csak a Render Environment mezőibe írd be, ne küldd el chatben és ne tedd GitHubra. Mentés után indítsd újra a szolgáltatást.</p>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-dvh flex items-center justify-center bg-slate-50 dark:bg-slate-950 px-5 py-10">
       <form onSubmit={handleSubmit} className="w-full max-w-sm rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 shadow-xl space-y-6">
