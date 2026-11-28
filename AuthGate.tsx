@@ -1,0 +1,70 @@
+import { useState } from "react";
+import { LockKeyhole, LogIn } from "lucide-react";
+import { TamasLogo } from "./TamasLogo";
+
+interface AuthGateProps {
+  onAuthenticated: () => void;
+}
+
+export function AuthGate({ onAuthenticated }: AuthGateProps) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!password || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ password }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(data.error || "Nem sikerült bejelentkezni.");
+      setPassword("");
+      onAuthenticated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Kapcsolódási hiba.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="min-h-dvh flex items-center justify-center bg-slate-50 dark:bg-slate-950 px-5 py-10">
+      <form onSubmit={handleSubmit} className="w-full max-w-sm rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 shadow-xl space-y-6">
+        <div className="text-center space-y-3">
+          <div className="inline-flex rounded-2xl bg-violet-500/10 p-3">
+            <TamasLogo size={52} />
+          </div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">TAMÁS AI</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Jelentkezz be a folytatáshoz.</p>
+        </div>
+        <label className="block space-y-2">
+          <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Jelszó</span>
+          <span className="relative block">
+            <LockKeyhole className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Add meg a belépési jelszót"
+              required
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 py-3 pl-10 pr-3 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-violet-500"
+            />
+          </span>
+        </label>
+        {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+        <button type="submit" disabled={!password || busy} className="w-full flex items-center justify-center gap-2 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white font-semibold py-3">
+          <LogIn className="w-4 h-4" />
+          {busy ? "Bejelentkezés..." : "Belépés"}
+        </button>
+      </form>
+    </main>
+  );
+}
