@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Volume2, Square, Copy, Check, FileText, Loader2, AlertTriangle } from "lucide-react";
 import { TamasLogo } from "./TamasLogo";
-import type { ChatMessage } from "../types/chat";
+import type { ChatMessage } from "./chat";
 
 interface MessageItemProps {
   message: ChatMessage;
