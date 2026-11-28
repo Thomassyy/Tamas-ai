@@ -21,7 +21,7 @@ import {
   Play,
 } from "lucide-react";
 import { EquityChart } from "./EquityChart";
-import type { ClientActionPayload } from "../../App";
+import type { ClientActionPayload } from "./App";
 import {
   IMMUTABLE_MAX_DAILY_LOSS,
   IMMUTABLE_MAX_RISK_PER_TRADE,
@@ -37,20 +37,20 @@ import {
   type TradingSession,
   type VantageReadinessResponse,
   type XauTrade,
-} from "../../types/trading";
+} from "./trading";
 import {
   calculatePlannedRiskReward,
   calculateTradeStats,
   computeAutoTakeProfit,
   getTodayIsoDate,
   runStrategyBacktest,
-} from "../../utils/tradingEngine";
+} from "./tradingEngine";
 import {
   createSampleXauTrades,
   DEFAULT_STRATEGY_PARAMS,
   loadStrategyParams,
   saveStrategyParams,
-} from "../../utils/tradingStorage";
+} from "./tradingStorage";
 
 type TradingSubTab = "journal" | "autonomous" | "learning" | "backtest" | "vantage";
 
