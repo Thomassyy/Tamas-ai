@@ -1,9 +1,6 @@
 name: Apply database schema
 
 on:
-  push:
-    branches:
-      - feature/persistent-memory-postgres
   workflow_dispatch:
 
 permissions:
