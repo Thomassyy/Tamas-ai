@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/persistent-memory-postgres
+      - feature/postgres-memory-api
   workflow_dispatch:
 
 jobs:
