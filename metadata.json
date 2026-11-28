@@ -1,0 +1,6 @@
+{
+  "name": "TAMÁS AI",
+  "description": "Magyar nyelvű AI-asszisztens beszélgetéshez, kérdés-válaszhoz, meseíráshoz, dokumentumelemzéshez és magyar nyelvű hangos felolvasáshoz.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
