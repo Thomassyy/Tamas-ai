@@ -1359,8 +1359,12 @@ async function startServer() {
   });
 
   app.delete("/api/memories", async (req: Request, res: Response) => {
-    const match = typeof req.body?.match === "string" ? req.body.match : "";
+    const match = typeof req.body?.match === "string" ? req.body.match.trim() : "";
     const clearAll = req.body?.clearAll === true;
+    if (!clearAll && !match) {
+      res.status(400).json({ error: "A törlendő emlék megadása szükséges." });
+      return;
+    }
     try {
       const deleted = await deletePersonalMemories("owner", clearAll ? undefined : match);
       res.json({ deleted });
