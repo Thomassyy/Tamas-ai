@@ -35,7 +35,7 @@ function savePersonalMemories(memories: PersonalMemory[]): void {
 }
 
 export function addPersonalMemory(text: string): PersonalMemory[] {
-  const clean = text.trim().replace(/\\s+/g, " ").slice(0, 500);
+  const clean = text.trim().replace(/\s+/g, " ").slice(0, 500);
   if (!clean) return loadPersonalMemories();
   const current = loadPersonalMemories();
   const exists = current.some((item) => item.text.toLocaleLowerCase("hu") === clean.toLocaleLowerCase("hu"));
