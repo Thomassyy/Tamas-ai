@@ -4,9 +4,10 @@ import { TamasLogo } from "./TamasLogo";
 
 interface AuthGateProps {
   onAuthenticated: () => void;
+  configured: boolean;
 }
 
-export function AuthGate({ onAuthenticated }: AuthGateProps) {
+export function AuthGate({ onAuthenticated, configured }: AuthGateProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
