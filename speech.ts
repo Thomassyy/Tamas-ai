@@ -1,4 +1,4 @@
-import type { VoiceChoice } from "../types/chat";
+import type { VoiceChoice } from "./chat";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentAudioUrl: string | null = null;
