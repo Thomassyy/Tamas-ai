@@ -67,7 +67,7 @@ import type {
   TradingLesson,
   XauTrade,
 } from "./trading";
-import { handlePersonalMemoryCommand, loadPersonalMemories } from "./personalMemory";
+import { detectPersonalMemoryCommand } from "./personalMemory";
 
 export interface ClientActionPayload {
   type: "save_lesson" | "log_trade" | "agent_log";
@@ -462,7 +462,6 @@ export default function App() {
       })),
       trades,
       lessons,
-      personalMemories: loadPersonalMemories(),
       stats,
       openPositions: [],
     };
@@ -515,7 +514,7 @@ export default function App() {
 
       if (!textToSend && !attachedFile) return;
 
-      const memoryCommand = textToSend ? handlePersonalMemoryCommand(textToSend) : null;
+      const memoryCommand = textToSend ? detectPersonalMemoryCommand(textToSend) : null;
       if (memoryCommand) {
         try {
           let memoryResponse: Response;
