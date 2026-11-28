@@ -76,10 +76,15 @@ export function MessageItem({
       </div>
 
       <div className="flex-1 min-w-0 space-y-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="font-display text-sm font-semibold text-slate-900 dark:text-white">
             TAMÁS AI
           </span>
+          {message.toolTraces && message.toolTraces.length > 0 && (
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              · Használt eszközök: {message.toolTraces.join(" · ")}
+            </span>
+          )}
         </div>
 
         <div
