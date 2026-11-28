@@ -16,14 +16,11 @@ import {
   Sparkles,
   Compass,
   Upload,
-  CandlestickChart,
-  MessageSquare,
 } from "lucide-react";
 import { TamasLogo } from "./components/TamasLogo";
 import { Sidebar } from "./components/Sidebar";
 import { MessageItem } from "./components/MessageItem";
 import { CapabilitiesModal } from "./components/CapabilitiesModal";
-import { TradingWorkspace } from "./components/trading/TradingWorkspace";
 import {
   MODE_LIST,
   type AssistantMode,
@@ -50,27 +47,6 @@ import {
   stopAllSpeech,
   type SpeechRecognitionLike,
 } from "./utils/speech";
-import { calculateTradeStats } from "./utils/tradingEngine";
-import {
-  loadAgentLogs,
-  loadAutonomousMode,
-  loadTradingLessons,
-  loadXauTrades,
-  saveAgentLogs,
-  saveAutonomousMode,
-  saveTradingLessons,
-  saveXauTrades,
-} from "./utils/tradingStorage";
-import type {
-  AutonomousActionLog,
-  TradingLesson,
-  XauTrade,
-} from "./types/trading";
-
-export interface ClientActionPayload {
-  type: "save_lesson" | "log_trade" | "agent_log";
-  payload: Record<string, unknown>;
-}
 
 function createId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -177,7 +153,6 @@ export default function App() {
   const [input, setInput] = useState("");
   const [attachment, setAttachment] = useState<AttachmentData | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [activeWorkspace, setActiveWorkspace] = useState<"chat" | "trading">("chat");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -189,13 +164,6 @@ export default function App() {
   const [isTranscribing, setIsTranscribing] = useState(false);
 
   const [isDraggingFile, setIsDraggingFile] = useState(false);
-
-  const [trades, setTrades] = useState<XauTrade[]>(() => loadXauTrades());
-  const [lessons, setLessons] = useState<TradingLesson[]>(() => loadTradingLessons());
-  const [autonomousEnabled, setAutonomousEnabled] = useState<boolean>(() =>
-    loadAutonomousMode()
-  );
-  const [agentLogs, setAgentLogs] = useState<AutonomousActionLog[]>(() => loadAgentLogs());
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -223,23 +191,6 @@ export default function App() {
   useEffect(() => {
     saveActiveConversationId(activeId);
   }, [activeId]);
-
-  // Persist XAUUSD trading, lessons, autonomous mode, and agent logs
-  useEffect(() => {
-    saveXauTrades(trades);
-  }, [trades]);
-
-  useEffect(() => {
-    saveTradingLessons(lessons);
-  }, [lessons]);
-
-  useEffect(() => {
-    saveAutonomousMode(autonomousEnabled);
-  }, [autonomousEnabled]);
-
-  useEffect(() => {
-    saveAgentLogs(agentLogs);
-  }, [agentLogs]);
 
   // Sync mode when switching conversations
   useEffect(() => {
@@ -328,7 +279,6 @@ export default function App() {
         setIsStreaming(false);
       }
       handleStopSpeaking();
-      setActiveWorkspace("chat");
       setActiveId(id);
     },
     [isStreaming, handleStopSpeaking]
@@ -413,77 +363,6 @@ export default function App() {
       reader.readAsDataURL(file);
     }
   }, []);
-
-  const handleToggleAutonomous = useCallback(() => {
-    setAutonomousEnabled((prev) => {
-      const next = !prev;
-      setNotice(
-        next
-          ? "Önálló AI működés bekapcsolva: a TAMÁS AI hozzáfér az alkalmazás eszközeihez. Éles MT5 kereskedés csak érvényes szerveroldali biztonsági kapuval indulhat."
-          : "Önálló AI működés kikapcsolva."
-      );
-      return next;
-    });
-  }, []);
-
-  const buildAppContext = useCallback(() => {
-    const stats = calculateTradeStats(trades);
-    return {
-      autonomousEnabled,
-      conversations: conversations.slice(0, 15).map((c) => ({
-        id: c.id,
-        title: c.title,
-        mode: c.mode,
-        updatedAt: c.updatedAt,
-        messageCount: c.messages.length,
-        recentMessages: c.messages.slice(-4).map((m) => ({
-          role: m.role,
-          text: m.text.slice(0, 500),
-        })),
-      })),
-      trades,
-      lessons,
-      stats,
-      openPositions: [],
-    };
-  }, [autonomousEnabled, conversations, trades, lessons]);
-
-  const applyServerClientActions = useCallback(
-    (actions: ClientActionPayload[], source: "chat" | "trading_agent") => {
-      if (!Array.isArray(actions) || actions.length === 0) return;
-
-      for (const act of actions) {
-        if (!act || !act.payload) continue;
-        if (act.type === "save_lesson") {
-          const lesson = act.payload as unknown as TradingLesson;
-          if (!lesson.title || !lesson.description) continue;
-          setLessons((prev) => {
-            if (prev.some((l) => l.title.toLowerCase() === lesson.title.toLowerCase())) {
-              return prev;
-            }
-            return [lesson, ...prev];
-          });
-        } else if (act.type === "log_trade") {
-          const trade = act.payload as unknown as XauTrade;
-          if (!trade.direction || !trade.stopLoss) continue;
-          setTrades((prev) => [trade, ...prev]);
-        } else if (act.type === "agent_log") {
-          const p = act.payload;
-          const logEntry: AutonomousActionLog = {
-            id: createId(),
-            timestamp: Date.now(),
-            source,
-            actionType:
-              (p.actionType as AutonomousActionLog["actionType"]) || "analysis",
-            summary: String(p.summary ?? "Önálló művelet végrehajtva."),
-            details: p.details ? String(p.details) : undefined,
-          };
-          setAgentLogs((prev) => [logEntry, ...prev]);
-        }
-      }
-    },
-    []
-  );
 
   const sendMessage = useCallback(
     async (overrideText?: string, overrideMode?: AssistantMode) => {
@@ -581,7 +460,6 @@ export default function App() {
           body: JSON.stringify({
             mode: effectiveMode,
             messages: payloadMessages,
-            appContext: buildAppContext(),
             attachment: attachedFile
               ? {
                   name: attachedFile.name,
@@ -622,34 +500,12 @@ export default function App() {
 
             const parsed = JSON.parse(jsonStr) as {
               text?: string;
-              actions?: ClientActionPayload[];
-              toolTraces?: string[];
               done?: boolean;
               error?: string;
             };
 
             if (parsed.error) {
               throw new Error(parsed.error);
-            }
-
-            if (Array.isArray(parsed.actions) && parsed.actions.length > 0) {
-              applyServerClientActions(parsed.actions, "chat");
-            }
-
-            if (Array.isArray(parsed.toolTraces) && parsed.toolTraces.length > 0) {
-              const traces = parsed.toolTraces;
-              setConversations((prev) =>
-                prev.map((c) =>
-                  c.id === targetConvId
-                    ? {
-                        ...c,
-                        messages: c.messages.map((m) =>
-                          m.id === assistantMsgId ? { ...m, toolTraces: traces } : m
-                        ),
-                      }
-                    : c
-                )
-              );
             }
 
             if (parsed.text) {
@@ -719,8 +575,6 @@ export default function App() {
       autoRead,
       handleStopSpeaking,
       handleSpeakMessage,
-      buildAppContext,
-      applyServerClientActions,
     ]
   );
 
@@ -865,13 +719,10 @@ export default function App() {
       <Sidebar
         conversations={conversations}
         activeId={activeId}
-        activeWorkspace={activeWorkspace}
         mobileOpen={mobileSidebarOpen}
         voiceChoice={voiceChoice}
         autoRead={autoRead}
-        autonomousEnabled={autonomousEnabled}
         onCloseMobile={() => setMobileSidebarOpen(false)}
-        onChangeWorkspace={setActiveWorkspace}
         onNewChat={handleNewChat}
         onSelectChat={handleSelectChat}
         onDeleteChat={handleDeleteChat}
@@ -888,7 +739,6 @@ export default function App() {
             return next;
           });
         }}
-        onToggleAutonomous={handleToggleAutonomous}
         onOpenCapabilities={() => setCapabilitiesOpen(true)}
       />
 
@@ -911,67 +761,38 @@ export default function App() {
               </span>
             </div>
             <h1 className="hidden md:block font-display text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
-              {activeWorkspace === "trading"
-                ? "TAMÁS AI · XAUUSD Kereskedés"
-                : activeConversation
-                ? activeConversation.title
-                : "TAMÁS AI"}
+              {activeConversation ? activeConversation.title : "TAMÁS AI"}
             </h1>
           </div>
 
           {/* Desktop mode segmented control */}
-          {activeWorkspace === "chat" && (
-            <div
-              className="hidden lg:flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/70 dark:border-slate-700/60"
-              role="tablist"
-              aria-label="Asszisztens módok"
-            >
-              {MODE_LIST.map((m) => {
-                const active = mode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleModeChange(m.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                      active
-                        ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs"
-                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                    }`}
-                  >
-                    {m.shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <div
+            className="hidden lg:flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/70 dark:border-slate-700/60"
+            role="tablist"
+            aria-label="Asszisztens módok"
+          >
+            {MODE_LIST.map((m) => {
+              const active = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleModeChange(m.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                  }`}
+                >
+                  {m.shortLabel}
+                </button>
+              );
+            })}
+          </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                setActiveWorkspace((w) => (w === "chat" ? "trading" : "chat"))
-              }
-              className={`min-h-[40px] px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeWorkspace === "trading"
-                  ? "border-orange-300 dark:border-orange-700 bg-orange-50 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300"
-                  : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-orange-300 dark:hover:border-orange-700 text-slate-700 dark:text-slate-200"
-              }`}
-            >
-              {activeWorkspace === "trading" ? (
-                <>
-                  <MessageSquare className="w-4 h-4" />
-                  <span className="hidden sm:inline">AI Csevegés</span>
-                </>
-              ) : (
-                <>
-                  <CandlestickChart className="w-4 h-4 text-orange-500" />
-                  <span className="hidden sm:inline">XAUUSD Modul</span>
-                </>
-              )}
-            </button>
             <button
               type="button"
               onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
@@ -994,29 +815,27 @@ export default function App() {
         </header>
 
         {/* Mobile / Tablet Mode Selector */}
-        {activeWorkspace === "chat" && (
-          <div className="lg:hidden shrink-0 px-3 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-950/90 overflow-x-auto">
-            <div className="flex items-center gap-1.5 w-max">
-              {MODE_LIST.map((m) => {
-                const active = mode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleModeChange(m.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      active
-                        ? "bg-gradient-to-r from-blue-600 to-violet-600 text-white shadow-2xs"
-                        : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800"
-                    }`}
-                  >
-                    {m.shortLabel}
-                  </button>
-                );
-              })}
-            </div>
+        <div className="lg:hidden shrink-0 px-3 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-950/90 overflow-x-auto">
+          <div className="flex items-center gap-1.5 w-max">
+            {MODE_LIST.map((m) => {
+              const active = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleModeChange(m.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? "bg-gradient-to-r from-blue-600 to-violet-600 text-white shadow-2xs"
+                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800"
+                  }`}
+                >
+                  {m.shortLabel}
+                </button>
+              );
+            })}
           </div>
-        )}
+        </div>
 
         {/* Transient Notice Toast */}
         {notice && (
@@ -1036,7 +855,7 @@ export default function App() {
         )}
 
         {/* Drag and Drop Overlay */}
-        {activeWorkspace === "chat" && isDraggingFile && (
+        {isDraggingFile && (
           <div className="absolute inset-0 z-30 bg-blue-600/10 dark:bg-blue-500/15 backdrop-blur-xs border-2 border-dashed border-blue-500 m-3 rounded-2xl flex flex-col items-center justify-center pointer-events-none">
             <Upload className="w-10 h-10 text-blue-600 dark:text-blue-400 mb-2" />
             <p className="font-display text-lg font-semibold text-blue-900 dark:text-blue-100">
@@ -1048,21 +867,6 @@ export default function App() {
           </div>
         )}
 
-        {activeWorkspace === "trading" ? (
-          <TradingWorkspace
-            trades={trades}
-            setTrades={setTrades}
-            lessons={lessons}
-            setLessons={setLessons}
-            autonomousEnabled={autonomousEnabled}
-            onToggleAutonomous={handleToggleAutonomous}
-            agentLogs={agentLogs}
-            onClearAgentLogs={() => setAgentLogs([])}
-            onApplyActions={applyServerClientActions}
-            buildAppContext={buildAppContext}
-          />
-        ) : (
-          <>
         {/* Scrollable Chat Viewport */}
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
           <div className="max-w-3xl mx-auto">
@@ -1345,8 +1149,6 @@ export default function App() {
             </p>
           </div>
         </footer>
-          </>
-        )}
       </div>
 
       <CapabilitiesModal

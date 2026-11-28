@@ -20,7 +20,6 @@ export interface ChatMessage {
     mimeType: string;
     size: number;
   };
-  toolTraces?: string[];
   error?: boolean;
 }
 
