@@ -52,7 +52,7 @@ export async function listPersonalMemories(ownerId: string): Promise<StoredPerso
 }
 
 export async function savePersonalMemory(ownerId: string, value: string): Promise<StoredPersonalMemory> {
-  const clean = value.trim().replace(/\\s+/g, " ").slice(0, 500);
+  const clean = value.trim().replace(/\s+/g, " ").slice(0, 500);
   if (!clean) throw new Error("Memory text is empty");
   await ensureOwner(ownerId);
   const key = createHash("sha256").update(clean.toLocaleLowerCase("hu")).digest("hex");
