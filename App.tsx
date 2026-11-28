@@ -66,6 +66,7 @@ import type {
   TradingLesson,
   XauTrade,
 } from "./trading";
+import { handlePersonalMemoryCommand, loadPersonalMemories } from "./personalMemory";
 
 export interface ClientActionPayload {
   type: "save_lesson" | "log_trade" | "agent_log";
@@ -443,6 +444,7 @@ export default function App() {
       })),
       trades,
       lessons,
+      personalMemories: loadPersonalMemories(),
       stats,
       openPositions: [],
     };
@@ -494,6 +496,11 @@ export default function App() {
       const attachedFile = attachment;
 
       if (!textToSend && !attachedFile) return;
+
+      const memoryCommand = textToSend ? handlePersonalMemoryCommand(textToSend) : null;
+      if (memoryCommand === "saved") setNotice("Elmentettem ezt az információt a készülékeden lévő személyes memóriába.");
+      if (memoryCommand === "deleted") setNotice("A megadott emléket töröltem a készülék memóriájából.");
+      if (memoryCommand === "cleared") setNotice("Az összes személyes emléket töröltem erről a készülékről.");
 
       handleStopSpeaking();
 
