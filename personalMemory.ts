@@ -62,7 +62,7 @@ export function handlePersonalMemoryCommand(message: string): "saved" | "deleted
     deletePersonalMemories();
     return "cleared";
   }
-  const forget = text.match(/^(?:felejtsd el|töröld a memóriából)\s+(?:hogy\s+)?(.+?)[.!]?$/i);
+  const forget = text.match(/^(?:felejtsd el|töröld a memóriából)\s*,?\s*(?:hogy\s+)?(.+?)[.!]?$/i);
   if (forget) {
     deletePersonalMemories(forget[1]);
     return "deleted";
