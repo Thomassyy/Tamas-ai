@@ -8,7 +8,7 @@ import {
   type TradeDirection,
   type TradeStats,
   type XauTrade,
-} from "../types/trading";
+} from "./trading";
 
 export function getTodayIsoDate(): string {
   const now = new Date();
