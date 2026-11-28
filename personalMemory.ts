@@ -61,10 +61,10 @@ export function detectPersonalMemoryCommand(message: string): "saved" | "deleted
   if (/^(felejts el mindent|töröld az összes memóriát|töröld az összes emléket)$/i.test(text)) {
     return "cleared";
   }
-  if (/^(?:felejtsd el|töröld a memóriából)\\s*,?\\s*(?:hogy\\s+)?(.+?)[.!]?$/i.test(text)) {
+  if (/^(?:felejtsd el|töröld a memóriából)\s*,?\s*(?:hogy\s+)?(.+?)[.!]?$/i.test(text)) {
     return "deleted";
   }
-  if (/^(?:jegyezd meg|emlékezz arra|mentsd el)\\s*(?:,?\\s*hogy)?\\s+(.+?)[.!]?$/i.test(text)) {
+  if (/^(?:jegyezd meg|emlékezz arra|mentsd el)\s*(?:,?\s*hogy)?\s+(.+?)[.!]?$/i.test(text)) {
     return "saved";
   }
   return null;
