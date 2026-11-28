@@ -1,4 +1,4 @@
-import type { Conversation, VoiceChoice } from "../types/chat";
+import type { Conversation, VoiceChoice } from "./chat";
 
 const CONVERSATIONS_KEY = "tamas_ai_conversations_v1";
 const ACTIVE_ID_KEY = "tamas_ai_active_id_v1";
