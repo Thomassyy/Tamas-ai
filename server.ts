@@ -3,6 +3,7 @@ import express from "express";
 import type { Request, Response } from "express";
 import path from "path";
 import fs from "fs";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 import type { Content, FunctionDeclaration, Part } from "@google/genai";
 
@@ -1189,12 +1190,145 @@ async function runAutonomousGeminiLoop(
   };
 }
 
+
+const AUTH_COOKIE_NAME = "tamas_ai_session";
+const AUTH_SESSION_SECONDS = 60 * 60 * 24 * 7;
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function getAuthConfig() {
+  const password = process.env.APP_PASSWORD ?? "";
+  const sessionSecret = process.env.SESSION_SECRET ?? "";
+  return {
+    password,
+    sessionSecret,
+    ready: password.length >= 12 && sessionSecret.length >= 32,
+  };
+}
+
+function signSession(payload: string, secret: string): string {
+  return createHmac("sha256", secret).update(payload).digest("base64url");
+}
+
+function createSessionToken(secret: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + AUTH_SESSION_SECONDS, sub: "owner" })
+  ).toString("base64url");
+  return `${payload}.${signSession(payload, secret)}`;
+}
+
+function hasValidSession(req: Request, secret: string): boolean {
+  const cookieHeader = req.headers.cookie ?? "";
+  const cookie = cookieHeader.split(";").map((part) => part.trim())
+    .find((part) => part.startsWith(`${AUTH_COOKIE_NAME}=`));
+  if (!cookie) return false;
+  const token = cookie.slice(AUTH_COOKIE_NAME.length + 1);
+  const [payload, signature] = token.split(".");
+  if (!payload || !signature) return false;
+  const expected = signSession(payload, secret);
+  const actualBuffer = Buffer.from(signature);
+  const expectedBuffer = Buffer.from(expected);
+  if (actualBuffer.length !== expectedBuffer.length ||
+      !timingSafeEqual(actualBuffer, expectedBuffer)) return false;
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      exp?: number; sub?: string;
+    };
+    return decoded.sub === "owner" &&
+      typeof decoded.exp === "number" &&
+      decoded.exp > Math.floor(Date.now() / 1000);
+  } catch {
+    return false;
+  }
+}
+
+function setSessionCookie(res: Response, token: string): void {
+  const secure = isProduction ? "; Secure" : "";
+  res.setHeader("Set-Cookie",
+    `${AUTH_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${AUTH_SESSION_SECONDS}${secure}`);
+}
+
+function clearSessionCookie(res: Response): void {
+  const secure = isProduction ? "; Secure" : "";
+  res.setHeader("Set-Cookie",
+    `${AUTH_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: "16mb" }));
 
   app.get("/api/health", (_req: Request, res: Response) => {
     res.json({ ok: true, app: "TAMÁS AI" });
+  });
+
+
+  app.get("/api/auth/status", (req: Request, res: Response) => {
+    const config = getAuthConfig();
+    res.json({
+      configured: config.ready,
+      authenticated: config.ready && hasValidSession(req, config.sessionSecret),
+    });
+  });
+
+  app.post("/api/auth/login", (req: Request, res: Response) => {
+    const config = getAuthConfig();
+    if (!config.ready) {
+      res.status(503).json({
+        error: "A belépés még nincs beállítva. A Render környezetben APP_PASSWORD és SESSION_SECRET szükséges.",
+      });
+      return;
+    }
+
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    const now = Date.now();
+    const attempts = loginAttempts.get(ip);
+    if (attempts && attempts.resetAt > now && attempts.count >= 8) {
+      res.status(429).json({ error: "Túl sok sikertelen próbálkozás. Próbáld újra 15 perc múlva." });
+      return;
+    }
+
+    const provided = typeof req.body?.password === "string" ? req.body.password : "";
+    const providedBuffer = Buffer.from(provided);
+    const expectedBuffer = Buffer.from(config.password);
+    const matches = providedBuffer.length === expectedBuffer.length &&
+      timingSafeEqual(providedBuffer, expectedBuffer);
+
+    if (!matches) {
+      const current = attempts && attempts.resetAt > now
+        ? attempts
+        : { count: 0, resetAt: now + 15 * 60 * 1000 };
+      current.count += 1;
+      loginAttempts.set(ip, current);
+      res.status(401).json({ error: "Hibás jelszó." });
+      return;
+    }
+
+    loginAttempts.delete(ip);
+    setSessionCookie(res, createSessionToken(config.sessionSecret));
+    res.json({ ok: true });
+  });
+
+  app.post("/api/auth/logout", (_req: Request, res: Response) => {
+    clearSessionCookie(res);
+    res.json({ ok: true });
+  });
+
+  app.use("/api", (req: Request, res: Response, next) => {
+    if (req.path === "/health" || req.path === "/auth/status" ||
+        req.path === "/auth/login" || req.path === "/auth/logout") {
+      next();
+      return;
+    }
+    const config = getAuthConfig();
+    if (!config.ready) {
+      res.status(503).json({ error: "A TAMÁS AI belépése nincs konfigurálva a szerveren." });
+      return;
+    }
+    if (!hasValidSession(req, config.sessionSecret)) {
+      res.status(401).json({ error: "A munkamenet lejárt. Jelentkezz be újra." });
+      return;
+    }
+    next();
   });
 
   app.post("/api/chat", async (req: Request, res: Response) => {
