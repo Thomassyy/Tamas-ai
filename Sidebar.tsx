@@ -13,8 +13,8 @@ import {
   Bot,
 } from "lucide-react";
 import { TamasLogo } from "./TamasLogo";
-import { VOICE_OPTIONS } from "../types/chat";
-import type { Conversation, VoiceChoice } from "../types/chat";
+import { VOICE_OPTIONS } from "./chat";
+import type { Conversation, VoiceChoice } from "./chat";
 
 interface SidebarProps {
   conversations: Conversation[];
