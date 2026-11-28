@@ -40,5 +40,6 @@
   },
   "engines": {
     "bun": ">=1.2.0"
-  }
+  },
+  "description": "TAMÁS AI application"
 }
