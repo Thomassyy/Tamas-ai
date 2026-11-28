@@ -6,6 +6,7 @@ import fs from "fs";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 import type { Content, FunctionDeclaration, Part } from "@google/genai";
+import { listPersonalMemories, savePersonalMemory, deletePersonalMemories } from "./database/memoryStore";
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === "production";
@@ -1329,6 +1330,44 @@ async function startServer() {
       return;
     }
     next();
+  });
+
+  // Personal memories are stored server-side and are only reachable after session authentication.
+  app.get("/api/memories", async (_req: Request, res: Response) => {
+    try {
+      const memories = await listPersonalMemories("owner");
+      res.json({ memories });
+    } catch (error) {
+      console.error("Memory read failed:", error);
+      res.status(503).json({ error: "A személyes memória adatbázisa jelenleg nem érhető el." });
+    }
+  });
+
+  app.post("/api/memories", async (req: Request, res: Response) => {
+    const text = typeof req.body?.text === "string" ? req.body.text : "";
+    if (!text.trim()) {
+      res.status(400).json({ error: "Az emlék szövege nem lehet üres." });
+      return;
+    }
+    try {
+      const memory = await savePersonalMemory("owner", text);
+      res.json({ memory });
+    } catch (error) {
+      console.error("Memory save failed:", error);
+      res.status(503).json({ error: "Az emléket most nem sikerült elmenteni az adatbázisba." });
+    }
+  });
+
+  app.delete("/api/memories", async (req: Request, res: Response) => {
+    const match = typeof req.body?.match === "string" ? req.body.match : "";
+    const clearAll = req.body?.clearAll === true;
+    try {
+      const deleted = await deletePersonalMemories("owner", clearAll ? undefined : match);
+      res.json({ deleted });
+    } catch (error) {
+      console.error("Memory delete failed:", error);
+      res.status(503).json({ error: "Az emléket most nem sikerült törölni az adatbázisból." });
+    }
   });
 
   app.post("/api/chat", async (req: Request, res: Response) => {
