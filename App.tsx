@@ -20,6 +20,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { TamasLogo } from "./TamasLogo";
+import { AuthGate } from "./AuthGate";
 import { Sidebar } from "./Sidebar";
 import { MessageItem } from "./MessageItem";
 import { CapabilitiesModal } from "./CapabilitiesModal";
@@ -182,6 +183,7 @@ export default function App() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [authStatus, setAuthStatus] = useState<"checking" | "authenticated" | "unauthenticated" | "unconfigured">("checking");
 
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [loadingAudioMessageId, setLoadingAudioMessageId] = useState<string | null>(null);
@@ -208,6 +210,22 @@ export default function App() {
 
   const activeConversation = conversations.find((c) => c.id === activeId) ?? null;
   const currentMessages = activeConversation?.messages ?? [];
+
+  // Check the server-side login session before showing private application data
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/status", { credentials: "same-origin" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Nem sikerült ellenőrizni a belépést.");
+        return response.json() as Promise<{ configured?: boolean; authenticated?: boolean }>;
+      })
+      .then((data) => {
+        if (!active) return;
+        setAuthStatus(!data.configured ? "unconfigured" : data.authenticated ? "authenticated" : "unauthenticated");
+      })
+      .catch(() => { if (active) setAuthStatus("unconfigured"); });
+    return () => { active = false; };
+  }, []);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -851,6 +869,13 @@ export default function App() {
   };
 
   const activeModeInfo = MODE_LIST.find((m) => m.id === mode) ?? MODE_LIST[0];
+
+  if (authStatus === "checking") {
+    return <div className="min-h-dvh flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500">Belépés ellenőrzése...</div>;
+  }
+  if (authStatus !== "authenticated") {
+    return <AuthGate configured={authStatus !== "unconfigured"} onAuthenticated={() => setAuthStatus("authenticated")} />;
+  }
 
   return (
     <div
