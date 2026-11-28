@@ -56,20 +56,15 @@ export function deletePersonalMemories(match?: string): PersonalMemory[] {
   return next;
 }
 
-export function handlePersonalMemoryCommand(message: string): "saved" | "deleted" | "cleared" | null {
+export function detectPersonalMemoryCommand(message: string): "saved" | "deleted" | "cleared" | null {
   const text = message.trim();
   if (/^(felejts el mindent|töröld az összes memóriát|töröld az összes emléket)$/i.test(text)) {
-    deletePersonalMemories();
     return "cleared";
   }
-  const forget = text.match(/^(?:felejtsd el|töröld a memóriából)\s*,?\s*(?:hogy\s+)?(.+?)[.!]?$/i);
-  if (forget) {
-    deletePersonalMemories(forget[1]);
+  if (/^(?:felejtsd el|töröld a memóriából)\\s*,?\\s*(?:hogy\\s+)?(.+?)[.!]?$/i.test(text)) {
     return "deleted";
   }
-  const remember = text.match(/^(?:jegyezd meg|emlékezz arra|mentsd el)\s*(?:,?\s*hogy)?\s+(.+?)[.!]?$/i);
-  if (remember) {
-    addPersonalMemory(remember[1]);
+  if (/^(?:jegyezd meg|emlékezz arra|mentsd el)\\s*(?:,?\\s*hogy)?\\s+(.+?)[.!]?$/i.test(text)) {
     return "saved";
   }
   return null;
