@@ -19,11 +19,11 @@ import {
   CandlestickChart,
   MessageSquare,
 } from "lucide-react";
-import { TamasLogo } from "./components/TamasLogo";
-import { Sidebar } from "./components/Sidebar";
-import { MessageItem } from "./components/MessageItem";
-import { CapabilitiesModal } from "./components/CapabilitiesModal";
-import { TradingWorkspace } from "./components/trading/TradingWorkspace";
+import { TamasLogo } from "./TamasLogo";
+import { Sidebar } from "./Sidebar";
+import { MessageItem } from "./MessageItem";
+import { CapabilitiesModal } from "./CapabilitiesModal";
+import { TradingWorkspace } from "./TradingWorkspace";
 import {
   MODE_LIST,
   type AssistantMode,
@@ -31,7 +31,7 @@ import {
   type ChatMessage,
   type Conversation,
   type VoiceChoice,
-} from "./types/chat";
+} from "./chat";
 import {
   loadActiveConversationId,
   loadAutoRead,
@@ -43,14 +43,14 @@ import {
   saveConversations,
   saveTheme,
   saveVoiceChoice,
-} from "./utils/storage";
+} from "./storage";
 import {
   getBrowserSpeechRecognition,
   speakHungarian,
   stopAllSpeech,
   type SpeechRecognitionLike,
-} from "./utils/speech";
-import { calculateTradeStats } from "./utils/tradingEngine";
+} from "./speech";
+import { calculateTradeStats } from "./tradingEngine";
 import {
   loadAgentLogs,
   loadAutonomousMode,
@@ -60,12 +60,12 @@ import {
   saveAutonomousMode,
   saveTradingLessons,
   saveXauTrades,
-} from "./utils/tradingStorage";
+} from "./tradingStorage";
 import type {
   AutonomousActionLog,
   TradingLesson,
   XauTrade,
-} from "./types/trading";
+} from "./trading";
 
 export interface ClientActionPayload {
   type: "save_lesson" | "log_trade" | "agent_log";
