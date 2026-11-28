@@ -3,7 +3,7 @@ import type {
   StrategyParams,
   TradingLesson,
   XauTrade,
-} from "../types/trading";
+} from "./trading";
 import { getTodayIsoDate } from "./tradingEngine";
 
 const TRADES_KEY = "tamas_ai_xau_trades_v1";
