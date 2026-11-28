@@ -516,9 +516,42 @@ export default function App() {
       if (!textToSend && !attachedFile) return;
 
       const memoryCommand = textToSend ? handlePersonalMemoryCommand(textToSend) : null;
-      if (memoryCommand === "saved") setNotice("Elmentettem ezt az információt a készülékeden lévő személyes memóriába.");
-      if (memoryCommand === "deleted") setNotice("A megadott emléket töröltem a készülék memóriájából.");
-      if (memoryCommand === "cleared") setNotice("Az összes személyes emléket töröltem erről a készülékről.");
+      if (memoryCommand) {
+        try {
+          let memoryResponse: Response;
+          if (memoryCommand === "saved") {
+            const match = textToSend.match(/^(?:jegyezd meg|emlékezz arra|mentsd el)\s*(?:,?\s*hogy)?\s+(.+?)[.!]?$/i);
+            memoryResponse = await fetch("/api/memories", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text: match?.[1] ?? "" }),
+            });
+          } else if (memoryCommand === "deleted") {
+            const match = textToSend.match(/^(?:felejtsd el|töröld a memóriából)\s*,?\s*(?:hogy\s+)?(.+?)[.!]?$/i);
+            memoryResponse = await fetch("/api/memories", {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ match: match?.[1] ?? "" }),
+            });
+          } else {
+            memoryResponse = await fetch("/api/memories", {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ clearAll: true }),
+            });
+          }
+          if (!memoryResponse.ok) {
+            const errorBody = await memoryResponse.json().catch(() => ({})) as { error?: string };
+            throw new Error(errorBody.error || "A memória mentése nem sikerült.");
+          }
+          if (memoryCommand === "saved") setNotice("Az emléket elmentettem a PostgreSQL-adatbázisba.");
+          if (memoryCommand === "deleted") setNotice("A megadott emléket töröltem az adatbázisból.");
+          if (memoryCommand === "cleared") setNotice("Az összes személyes emléket töröltem az adatbázisból.");
+        } catch (memoryError) {
+          setNotice(memoryError instanceof Error ? memoryError.message : "A memória művelet nem sikerült.");
+          return;
+        }
+      }
 
       handleStopSpeaking();
 
