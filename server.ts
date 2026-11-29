@@ -1509,7 +1509,7 @@ async function startServer() {
         "Automatikusan választott Take Profit: minden új megbízásnál a rendszer automatikusan is kiválaszthatja a Take Profit szintet a belépő és a Stop Loss alapján legalább 1:2 kockázat/nyereség aránnyal.",
         "Minimum 1:2 kockázat/nyereség arány és kötelező Stop Loss: 1:2 alatti vagy Stop Loss nélküli pozíciót a szerver azonnal elutasít.",
         "Több pozíció nyitásának lehetősége: nincs előre rögzített darabszám-korlát, amíg az egyedi és összesített nyitott kockázat <= 5%, a napi veszteség < 20%.",
-        "A valós Vantage MT5 végrehajtás kizárólag akkor aktív, ha a szerveroldali Secrets panelen érvényes HTTPS VANTAGE_MT5_BRIDGE_URL, VANTAGE_MT5_BRIDGE_TOKEN és VANTAGE_MT5_AUTOTRADE_READY=\"true\" is be van állítva.",
+        "A jelenlegi Windows MT5 Bridge csak olvasási állapotellenőrzést végez. Valós megbízás-végrehajtás addig blokkolva marad, amíg a hitelesített order-végpontok és az integrációs tesztek el nem készülnek.",
       ],
       securityChecklist: [
         {
@@ -1548,7 +1548,7 @@ async function startServer() {
           passed: gate.liveSafetyGatePassed,
           detail: gate.liveSafetyGatePassed
             ? "Minden szerveroldali MT5 Bridge feltétel teljesült — önálló végrehajtás engedélyezve az aktivált önálló módban."
-            : "A szerveroldali MT5 Bridge még nincs élesítve (hiányzó VANTAGE_MT5_BRIDGE_URL / TOKEN / VANTAGE_MT5_AUTOTRADE_READY=\"true\"), ezért valós MT5 megbízások biztonsági blokkolás alatt állnak.",
+            : "A jelenlegi Windows bridge csak olvasási állapotot ad vissza; megbízás-végrehajtó végpontok még nincsenek, ezért a valódi MT5 megbízások minden körülmények között blokkolva maradnak.",
         },
       ],
     });
