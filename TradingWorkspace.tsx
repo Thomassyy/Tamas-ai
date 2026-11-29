@@ -586,9 +586,7 @@ export function TradingWorkspace({
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                 {stats.dailyLimitReached
                   ? "Figyelem: a napi 20%-os veszteséglimit elérve! Minden új pozíció zárolva."
-                  : readiness?.liveSafetyGatePassed && autonomousEnabled
-                  ? "Önálló AI mód aktív és a szerveroldali MT5 biztonsági kapu ellenőrzött — a TAMÁS AI külön jóváhagyás nélkül kezelhet pozíciókat az 5% / 20% korlátokon belül."
-                  : "Több különálló XAUUSD jelzés esetén több pozíció is nyitható a 5%-os együttes kereten belül. Éles MT5 kereskedés csak aktív önálló mód és szerveroldali MT5 Bridge esetén indul."}
+                  : "A kereskedési napló és a kockázati ellenőrzések használhatók. A jelenlegi MT5 bridge csak olvasási állapotot ellenőriz; éles megbízás nem küldhető."}
               </p>
             </div>
           </div>
@@ -1841,9 +1839,7 @@ export function TradingWorkspace({
                     <span>Vantage MT5 technikai és biztonsági ellenőrzés</span>
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {readiness?.liveSafetyGatePassed
-                      ? "Valós MT5 Bridge kapcsolat kész. Önálló módban külön jóváhagyás nélkül nyithat/zárhat a 5%/20% védelem alatt."
-                      : "Nincs max. pozíciószám-korlát, a valódi MT5 végrehajtás a szerveroldali Bridge + Token + Ready beállításáig biztonsági blokkolás alatt áll."}
+                    "A bridge jelenleg csak olvasási kapcsolatellenőrzést végez. Nincs megbízásküldés, és az éles kereskedés biztonsági okból le van tiltva."
                   </p>
                 </div>
                 <button
