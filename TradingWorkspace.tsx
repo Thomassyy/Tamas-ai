@@ -1148,9 +1148,9 @@ export function TradingWorkspace({
                     Szerveroldali MT5 biztonsági kapu állapota:
                   </p>
                   <p className="text-slate-600 dark:text-slate-300">
-                    {readiness?.liveSafetyGatePassed
-                      ? "Éles Vantage MT5 Bridge csatlakozás hitelesítve (HTTPS + Token + Ready). Önálló végrehajtás engedélyezve az aktivált módban."
-                      : "A valós Vantage MT5 végrehajtás jelenleg biztonsági védelem alatt várakozik (szerveroldali VANTAGE_MT5_BRIDGE_URL / TOKEN / AUTOTRADE_READY beállítása szükséges a Secrets panelen)."}
+                    {readiness?.executionBridgeImplemented && readiness.liveSafetyGatePassed
+                      ? "A végrehajtó bridge implementálva van, és a szerveroldali biztonsági kapu minden ellenőrzése sikeres."
+                      : "Az MT5 végrehajtó bridge még nincs implementálva és integrációsan ellenőrizve. A URL, token és AUTOTRADE_READY beállítása önmagában nem engedélyezi az éles megbízásküldést."}
                   </p>
                   <p className="text-slate-500 dark:text-slate-400">
                     Kockázati korlátok zárolva: kötelező Stop Loss · max. 5% pozíciónként és összesen · max. 20% napi veszteség · AI nem módosíthatja.
@@ -1184,7 +1184,7 @@ export function TradingWorkspace({
                     },
                     {
                       label: "Stratégia tesztelése",
-                      text: "Futtass előzetes stratégia-tesztet (2.5% kockázat, min. 1.5 R:R, hibás belépések szűrésével) a naplóm adatai alapján.",
+                      text: "Futtass előzetes stratégia-tesztet (2.5% tervezett kockázat, kötelező minimum 1:2 R:R, hibás belépések szűrésével) a naplóm adatai alapján.",
                     },
                   ].map((preset) => (
                     <button
