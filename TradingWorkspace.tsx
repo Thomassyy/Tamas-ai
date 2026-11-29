@@ -144,6 +144,8 @@ export function TradingWorkspace({
   // Vantage readiness & multi-position dry-run validator state
   const [readiness, setReadiness] = useState<VantageReadinessResponse | null>(null);
   const [loadingReadiness, setLoadingReadiness] = useState(false);
+  const [readinessError, setReadinessError] = useState<string | null>(null);
+  const [readinessCheckedAt, setReadinessCheckedAt] = useState<number | null>(null);
   const [dryOpenPositions, setDryOpenPositions] = useState<OpenPositionPreview[]>([
     {
       id: "sim_open_1",
@@ -205,14 +207,24 @@ export function TradingWorkspace({
 
   const fetchReadiness = async () => {
     setLoadingReadiness(true);
+    setReadinessError(null);
     try {
-      const res = await fetch("/api/trading/readiness");
-      if (res.ok) {
-        const data = (await res.json()) as VantageReadinessResponse;
-        setReadiness(data);
+      const res = await fetch("/api/trading/readiness", {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        throw new Error(`A szerver ${res.status} hibakóddal válaszolt.`);
       }
-    } catch {
-      // Ignore transient network errors
+      const data = (await res.json()) as VantageReadinessResponse;
+      setReadiness(data);
+      setReadinessCheckedAt(Date.now());
+    } catch (err) {
+      setReadinessError(
+        err instanceof Error
+          ? err.message
+          : "Nem sikerült lekérni a szerver biztonsági állapotát."
+      );
     } finally {
       setLoadingReadiness(false);
     }
@@ -1845,9 +1857,10 @@ export function TradingWorkspace({
                 <button
                   type="button"
                   onClick={() => void fetchReadiness()}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  disabled={loadingReadiness}
+                  className="px-3 py-2 min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer shrink-0"
                 >
-                  Újraellenőrzés
+                  {loadingReadiness ? "Ellenőrzés..." : "Újraellenőrzés"}
                 </button>
               </div>
 
@@ -1864,6 +1877,30 @@ export function TradingWorkspace({
                   LETILTVA
                 </span>
               </div>
+
+              {readinessError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl border border-red-200 bg-red-50 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200"
+                >
+                  <p className="font-semibold">Az állapotfrissítés nem sikerült.</p>
+                  <p className="mt-1">{readinessError}</p>
+                  {readiness && (
+                    <p className="mt-1 text-[11px] opacity-80">
+                      Az alábbi adatok az utolsó sikeres ellenőrzésből származnak.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {readinessCheckedAt && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Utolsó sikeres ellenőrzés: {new Intl.DateTimeFormat("hu-HU", {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                  }).format(new Date(readinessCheckedAt))}
+                </p>
+              )}
 
               {loadingReadiness && !readiness ? (
                 <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-500">
