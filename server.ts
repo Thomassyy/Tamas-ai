@@ -1120,11 +1120,18 @@ function mapGeminiErrorMessage(err: unknown): { status: number; message: string 
 function isRetryableModelError(err: unknown): boolean {
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();
+  // Try the next free model for quota, missing-model, and temporary service-load errors.
   return lower.includes("resource_exhausted")
     || lower.includes("429")
     || lower.includes("quota")
     || lower.includes("not_found")
-    || lower.includes("404");
+    || lower.includes("404")
+    || lower.includes("unavailable")
+    || lower.includes("503")
+    || lower.includes("high demand")
+    || lower.includes("temporarily")
+    || lower.includes("502")
+    || lower.includes("504");
 }
 
 async function generateTextWithFreeFallback(
