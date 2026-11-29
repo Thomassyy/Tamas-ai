@@ -1117,6 +1117,36 @@ function mapGeminiErrorMessage(err: unknown): { status: number; message: string 
   };
 }
 
+function isRetryableModelError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  return lower.includes("resource_exhausted")
+    || lower.includes("429")
+    || lower.includes("quota")
+    || lower.includes("not_found")
+    || lower.includes("404");
+}
+
+async function generateTextWithFreeFallback(
+  request: Parameters<typeof ai.models.generateContent>[0]
+) {
+  // Free-tier text models only. No paid model is added as a fallback.
+  const freeModels = ["gemini-3.8-flash", "gemini-3.1-flash-lite"];
+  let lastError: unknown;
+
+  for (const model of freeModels) {
+    try {
+      return await ai.models.generateContent({ ...request, model });
+    } catch (err) {
+      lastError = err;
+      if (!isRetryableModelError(err)) throw err;
+      console.warn(`Free Gemini model ${model} failed; trying the next free model.`);
+    }
+  }
+
+  throw lastError ?? new Error("No free Gemini model is available.");
+}
+
 async function runAutonomousGeminiLoop(
   initialContents: Content[],
   systemInstruction: string,
@@ -1127,8 +1157,8 @@ async function runAutonomousGeminiLoop(
   const toolTraces: string[] = [];
 
   for (let round = 0; round < 5; round++) {
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const response = await generateTextWithFreeFallback({
+      model: "gemini-3.8-flash",
       contents: workingContents,
       config: {
         systemInstruction,
@@ -1178,8 +1208,8 @@ async function runAutonomousGeminiLoop(
     });
   }
 
-  const finalRes = await ai.models.generateContent({
-    model: "gemini-4-hydrogen",
+  const finalRes = await generateTextWithFreeFallback({
+      model: "gemini-3.8-flash",
     contents: workingContents,
     config: { systemInstruction },
   });
@@ -1772,8 +1802,8 @@ async function startServer() {
         `Naplózott ügyletek (legfeljebb 60 db): ${JSON.stringify(trades)}`,
       ].join("\n");
 
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+      const response = await generateTextWithFreeFallback({
+      model: "gemini-3.8-flash",
         contents: prompt,
         config: {
           systemInstruction:
