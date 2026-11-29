@@ -1839,7 +1839,7 @@ export function TradingWorkspace({
                     <span>Vantage MT5 technikai és biztonsági ellenőrzés</span>
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    "A bridge jelenleg csak olvasási kapcsolatellenőrzést végez. Nincs megbízásküldés, és az éles kereskedés biztonsági okból le van tiltva."
+                    A bridge jelenleg csak olvasási kapcsolatellenőrzést végez. Nincs megbízásküldés, és az éles kereskedés biztonsági okból le van tiltva.
                   </p>
                 </div>
                 <button
@@ -1849,6 +1849,20 @@ export function TradingWorkspace({
                 >
                   Újraellenőrzés
                 </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-orange-200 bg-orange-50 dark:border-orange-900/60 dark:bg-orange-950/30">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-orange-800 dark:text-orange-200">
+                    Éles MT5 megbízásküldés
+                  </p>
+                  <p className="text-[11px] text-orange-700 dark:text-orange-300 mt-0.5">
+                    A végrehajtó bridge még nincs implementálva és ellenőrizve.
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold bg-orange-200 text-orange-900 dark:bg-orange-900/70 dark:text-orange-100">
+                  LETILTVA
+                </span>
               </div>
 
               {loadingReadiness && !readiness ? (
