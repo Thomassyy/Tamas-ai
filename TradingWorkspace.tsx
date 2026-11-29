@@ -1123,7 +1123,7 @@ export function TradingWorkspace({
                         TAMÁS AI Önálló Működés
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        A TAMÁS AI önállóan elérheti a beszélgetéseket, a naplót, a tanulságokat, grafikonokat elemezhet, és jóváhagyás nélkül nyithat/zárhat MT5 pozíciót, ha minden biztonsági feltétel teljesül.
+                        A TAMÁS AI önállóan elemezheti a beszélgetéseket, a kereskedési naplót, a tanulságokat és a grafikonokat. Az MT5-megbízások nyitása és zárása jelenleg nem érhető el: a végrehajtó kapcsolat még nincs kész, ezért az éles kereskedés tiltva marad.
                       </p>
                     </div>
                   </div>
