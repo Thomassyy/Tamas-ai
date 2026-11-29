@@ -463,9 +463,12 @@ async function executeMt5BridgeOrder(
     if (!gate.autotradeReadyFlag) {
       missing.push('VANTAGE_MT5_AUTOTRADE_READY="true"');
     }
+    if (!gate.executionBridgeImplemented) {
+      missing.push("hitelesített MT5 megbízás-végrehajtó végpontok és integrációs tesztek");
+    }
     return {
       executed: false,
-      status: `Valódi MT5 végrehajtás biztonsági okból blokkolva. Hiányzó szerveroldali feltételek: ${missing.join(", ")}.`,
+      status: `Valódi MT5 végrehajtás biztonsági okból blokkolva. Hiányzó feltételek: ${missing.join(", ")}.`,
     };
   }
 
@@ -1541,7 +1544,7 @@ async function startServer() {
         },
         {
           id: "bridge-env",
-          label: "Valódi Vantage MT5 Bridge HTTPS + Token + Ready ellenőrzés",
+          label: "MT5 megbízás-végrehajtó integráció elkészült és tesztelt",
           passed: gate.liveSafetyGatePassed,
           detail: gate.liveSafetyGatePassed
             ? "Minden szerveroldali MT5 Bridge feltétel teljesült — önálló végrehajtás engedélyezve az aktivált önálló módban."
