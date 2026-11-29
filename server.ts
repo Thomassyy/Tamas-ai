@@ -171,7 +171,12 @@ function checkMt5LiveSecurityGate() {
     }
   }
 
+  // The committed Windows bridge currently exposes read-only status only.
+  // Keep live execution fail-closed until authenticated /orders/open and
+  // /orders/close endpoints are implemented, reviewed, and integration-tested.
+  const executionBridgeImplemented = false;
   const liveSafetyGatePassed =
+    executionBridgeImplemented &&
     bridgeUrlConfigured &&
     bridgeUrlValid &&
     bridgeTokenConfigured &&
@@ -182,6 +187,7 @@ function checkMt5LiveSecurityGate() {
     bridgeUrlValid,
     bridgeTokenConfigured,
     autotradeReadyFlag,
+    executionBridgeImplemented,
     liveSafetyGatePassed,
     safeBridgeUrl,
     bridgeToken: rawToken,
