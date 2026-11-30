@@ -1356,7 +1356,8 @@ async function startServer() {
 
   app.use("/api", (req: Request, res: Response, next) => {
     if (req.path === "/health" || req.path === "/auth/status" ||
-        req.path === "/auth/login" || req.path === "/auth/logout") {
+        req.path === "/auth/login" || req.path === "/auth/logout" ||
+        req.path === "/trading/readiness") {
       next();
       return;
     }
