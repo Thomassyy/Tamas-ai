@@ -190,7 +190,8 @@ export function runStrategyBacktest(trades: XauTrade[], params: StrategyParams):
 
   const dailySimulatedLoss = new Map<string, number>();
   const seenSignalsByDaySession = new Set<string>();
-  const sessionConcurrentRisk = new Map<string, number>();
+  // Without reliable open/close timestamps, use a conservative daily risk budget.
+  const dailyAllocatedRisk = new Map<string, number>();
 
   const simulatedCurve: { index: number; label: string; original: number; simulated: number }[] = [
     { index: 0, label: "Kezdet", original: 0, simulated: 0 },
@@ -222,8 +223,7 @@ export function runStrategyBacktest(trades: XauTrade[], params: StrategyParams):
     const isDuplicateSignal =
       params.preventDuplicateSignals && seenSignalsByDaySession.has(signalKey);
 
-    const clusterKey = `${t.date}_${t.session}_${t.direction}`;
-    const clusterRiskUsed = sessionConcurrentRisk.get(clusterKey) ?? 0;
+    const dailyRiskUsed = dailyAllocatedRisk.get(t.date) ?? 0;
 
     const currentDailyLoss = dailySimulatedLoss.get(t.date) ?? 0;
     const dailyCircuitOpen = currentDailyLoss < IMMUTABLE_MAX_DAILY_LOSS;
@@ -236,9 +236,7 @@ export function runStrategyBacktest(trades: XauTrade[], params: StrategyParams):
       blockedByDailyLimitCount += 1;
     } else {
       // No max position count limit! Multiple positions allowed if total correlated/open risk <= 5%
-      const remainingRiskBudget = params.monitorCorrelatedExposure
-        ? Math.max(0, IMMUTABLE_MAX_TOTAL_OPEN_RISK - clusterRiskUsed)
-        : IMMUTABLE_MAX_TOTAL_OPEN_RISK;
+      const remainingRiskBudget = Math.max(0, IMMUTABLE_MAX_TOTAL_OPEN_RISK - dailyRiskUsed);
 
       const effectiveRisk = Math.min(safeRiskCap, remainingRiskBudget);
 
@@ -246,7 +244,7 @@ export function runStrategyBacktest(trades: XauTrade[], params: StrategyParams):
         filteredOutCount += 1;
       } else {
         seenSignalsByDaySession.add(signalKey);
-        sessionConcurrentRisk.set(clusterKey, Number((clusterRiskUsed + effectiveRisk).toFixed(2)));
+        dailyAllocatedRisk.set(t.date, Number((dailyRiskUsed + effectiveRisk).toFixed(2)));
         simulatedTradesCount += 1;
 
         const baseRisk = t.riskPercent > 0 ? t.riskPercent : 1;
