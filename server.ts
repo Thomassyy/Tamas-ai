@@ -1851,54 +1851,29 @@ async function startServer() {
     });
   });
 
-  app.post("/api/trading/validate-order", async (req: Request, res: Response) => {
-    const body = req.body as {
-      symbol?: string; direction?: string; entryPrice?: number; stopLoss?: number;
-      takeProfit?: number; targetRiskReward?: number; riskPercent?: number;
-      signalId?: string;
-    };
-
+    app.post("/api/trading/validate-order", async (req: Request, res: Response) => {
+    const body = req.body as { symbol?: string; direction?: string; entryPrice?: number; stopLoss?: number; takeProfit?: number; targetRiskReward?: number; volume?: number; signalId?: string };
     try {
-      // A napi veszteséget és a meglévő pozíciókat kizárólag az MT5 szolgáltatja.
       const mt5 = await fetchAuthoritativeMt5RiskState();
-      const authoritativePositions: OpenPositionLike[] = (mt5.positions ?? []).map((p) => ({
-        id: String(p.ticket ?? ""),
-        direction: p.type === 0 ? "BUY" : "SELL",
-        entryPrice: Number(p.entry ?? 0),
-        riskPercent: Number(p.riskPercent),
-      }));
-      const validation = validateOrderServerSide({
-        ...body,
-        todayLossPercent: mt5.dailyLossPercent,
-        openPositions: authoritativePositions,
+      const volume = Number(body.volume);
+      if (!Number.isFinite(volume) || volume <= 0) { res.status(400).json({ approvedForDryRun: false, autoExecutionAllowed: false, error: "A lotméret megadása kötelező." }); return; }
+      const gate = checkMt5LiveSecurityGate();
+      if (!gate.safeBridgeUrl) throw new Error("Az MT5 Bridge URL nem érhető el.");
+      const calcResponse = await fetch(gate.safeBridgeUrl + "/calculate-risk", {
+        method: "POST", headers: { Authorization: "Bearer " + (process.env.VANTAGE_MT5_BRIDGE_TOKEN ?? "").trim(), "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol: body.symbol, direction: body.direction, volume, entryPrice: body.entryPrice, stopLoss: body.stopLoss }),
+        signal: AbortSignal.timeout(10000), redirect: "error",
       });
-      // Az új ügylet lotméretből számított kockázata még nincs szerveroldalon hitelesítve.
-      const checks = validation.checks.map((check) =>
-        check.name === "Egy pozíció kockázata (max. 5%)"
-          ? { ...check, passed: false, message: "Az új pozíció kockázata nincs MT5 által lotméretből és Stop Lossból kiszámítva; jóváhagyás tiltva." }
-          : check
-      );
-      res.json({
-        approvedForDryRun: false,
-        autoExecutionAllowed: false,
-        authoritativeRiskSource: "MT5",
-        mt5DailyLossPercent: mt5.dailyLossPercent,
-        mt5OpenRiskPercent: mt5.openRiskPercent,
-        mt5PositionCount: mt5.positions?.length ?? 0,
-        effectiveTakeProfit: validation.effectiveTakeProfit,
-        autoSelectedTp: validation.autoSelectedTp,
-        riskRewardRatio: validation.riskRewardRatio,
-        checks,
-        summary: "Az MT5 számlaadatok alapján az ellenőrzés lefutott, de az új pozíció kockázata nincs hitelesítve. Jóváhagyás és valódi megbízás nem indul.",
-      });
-    } catch (error) {
-      res.status(503).json({
-        approvedForDryRun: false,
-        autoExecutionAllowed: false,
-        error: error instanceof Error ? error.message : "MT5 kockázati adatok nem érhetők el.",
-        summary: "Biztonsági leállás: hiányzó vagy nem hiteles MT5 kockázati adatok miatt az ellenőrzés elutasítva.",
-      });
-    }
+      const calculated = await calcResponse.json().catch(() => ({})) as { riskPercent?: number; riskAmount?: number; source?: string };
+      if (!calcResponse.ok || calculated.source !== "MT5_ORDER_CALC_PROFIT" || !Number.isFinite(calculated.riskPercent) || (calculated.riskPercent ?? 0) <= 0) throw new Error("Az MT5 nem tudta hitelesen kiszámítani az új pozíció kockázatát.");
+      const positions: OpenPositionLike[] = (mt5.positions ?? []).map((p) => ({ id: String(p.ticket ?? ""), direction: p.type === 0 ? "BUY" : "SELL", entryPrice: Number(p.entry ?? 0), riskPercent: Number(p.riskPercent) }));
+      const validation = validateOrderServerSide({ ...body, riskPercent: calculated.riskPercent, todayLossPercent: mt5.dailyLossPercent, openPositions: positions });
+      const checks = validation.checks.map((check) => check.name.toLowerCase().includes("összes") || check.name.toLowerCase().includes("total")
+        ? { ...check, passed: (mt5.openRiskPercent ?? Infinity) + calculated.riskPercent <= IMMUTABLE_TRADING_RULES.maxTotalOpenRiskPercent, message: "MT5 meglévő nyitott kockázat + MT5 által számított új pozíció kockázata." }
+        : check);
+      const allPassed = checks.every((check) => check.passed);
+      res.json({ approvedForDryRun: allPassed, autoExecutionAllowed: false, authoritativeRiskSource: "MT5", calculatedRiskPercent: calculated.riskPercent, calculatedRiskAmount: calculated.riskAmount, mt5DailyLossPercent: mt5.dailyLossPercent, mt5OpenRiskPercent: mt5.openRiskPercent, mt5PositionCount: mt5.positions?.length ?? 0, effectiveTakeProfit: validation.effectiveTakeProfit, autoSelectedTp: validation.autoSelectedTp, riskRewardRatio: validation.riskRewardRatio, checks, summary: allPassed ? "Az MT5 kockázatszámítása és a szerveroldali ellenőrzések megfeleltek. Ez csak száraz teszt; valódi megbízás nem indul." : "Legalább egy szerveroldali kockázati szabály nem teljesült. Valódi megbízás nem indul." });
+    } catch (error) { res.status(503).json({ approvedForDryRun: false, autoExecutionAllowed: false, error: error instanceof Error ? error.message : "MT5 kockázati adatok nem érhetők el.", summary: "Biztonsági leállás: az MT5 kockázati ellenőrzése nem teljesült." }); }
   });
 
   app.post("/api/trading/analyze", async (req: Request, res: Response) => {
