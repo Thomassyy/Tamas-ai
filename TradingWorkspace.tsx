@@ -21,6 +21,7 @@ import {
   Play,
 } from "lucide-react";
 import { EquityChart } from "./EquityChart";
+import { XauM1Analyzer } from "./XauM1Analyzer";
 import type { ClientActionPayload } from "./App";
 import {
   IMMUTABLE_MAX_DAILY_LOSS,
@@ -1993,6 +1994,8 @@ export function TradingWorkspace({
                 Ez a kapcsolat nem nyit, nem módosít és nem zár kereskedési megbízást.
               </p>
             </div>
+
+            <XauM1Analyzer />
 
             {/* Right: Multi-position Dry-Run Risk Guardrail Tester */}
             <form
