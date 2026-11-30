@@ -74,6 +74,82 @@ def tick(symbol: str, authorization: str | None = Header(default=None)):
         return {"symbol": symbol, "tick": serial(item), "mode": "READ_ONLY"}
     finally: mt5.shutdown()
 
+
+@app.get("/risk-state")
+def risk_state(authorization: str | None = Header(default=None)):
+    """Authoritative, read-only risk snapshot from the connected MT5 account."""
+    authorize(authorization); connect()
+    try:
+        account = mt5.account_info()
+        positions = mt5.positions_get()
+        if account is None or positions is None:
+            code, message = mt5.last_error()
+            raise HTTPException(status_code=503, detail=f"MT5 risk data unavailable: {code} {message}")
+
+        now = datetime.now().astimezone()
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        deals = mt5.history_deals_get(day_start, now)
+        if deals is None:
+            code, message = mt5.last_error()
+            raise HTTPException(status_code=503, detail=f"MT5 daily history unavailable: {code} {message}")
+
+        # Include realized deal components; fail closed if MT5 cannot provide history.
+        daily_net = sum(
+            float(getattr(d, "profit", 0.0) or 0.0)
+            + float(getattr(d, "commission", 0.0) or 0.0)
+            + float(getattr(d, "swap", 0.0) or 0.0)
+            + float(getattr(d, "fee", 0.0) or 0.0)
+            for d in deals
+        )
+        balance = float(account.balance)
+        if balance <= 0:
+            raise HTTPException(status_code=503, detail="Invalid account balance; risk snapshot unavailable")
+
+        position_rows = []
+        total_open_risk = 0.0
+        risk_complete = True
+        for position in positions:
+            symbol = str(position.symbol)
+            volume = float(position.volume)
+            entry = float(position.price_open)
+            stop = float(position.sl or 0.0)
+            if stop <= 0:
+                risk_complete = False
+                risk_amount = None
+            else:
+                order_type = mt5.ORDER_TYPE_BUY if position.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_SELL
+                risk_amount = mt5.order_calc_profit(order_type, symbol, volume, entry, stop)
+                if risk_amount is None:
+                    risk_complete = False
+                else:
+                    risk_amount = max(0.0, -float(risk_amount))
+                    total_open_risk += risk_amount
+            position_rows.append({
+                "ticket": int(position.ticket), "symbol": symbol, "type": int(position.type),
+                "volume": volume, "entry": entry, "stopLoss": stop,
+                "riskAmount": risk_amount,
+                "riskPercent": (risk_amount / balance * 100.0) if risk_amount is not None else None,
+            })
+
+        daily_loss_amount = max(0.0, -daily_net)
+        return {
+            "mode": "READ_ONLY",
+            "source": "MT5_ACCOUNT_AND_HISTORY",
+            "accountCurrency": str(account.currency),
+            "balance": balance,
+            "equity": float(account.equity),
+            "dailyNetPnl": daily_net,
+            "dailyLossPercent": daily_loss_amount / balance * 100.0,
+            "openRiskAmount": total_open_risk if risk_complete else None,
+            "openRiskPercent": total_open_risk / balance * 100.0 if risk_complete else None,
+            "riskComplete": risk_complete,
+            "positions": position_rows,
+            "positionCount": len(position_rows),
+            "checkedAt": datetime.now(timezone.utc).isoformat(),
+        }
+    finally:
+        mt5.shutdown()
+
 @app.get("/")
 def root():
     return {"service": "TAMAS AI MT5 Bridge", "mode": "READ_ONLY", "message": "Authenticated read-only bridge"}
