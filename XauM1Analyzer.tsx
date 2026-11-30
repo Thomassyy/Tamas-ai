@@ -126,6 +126,7 @@ function fmt(value: number | null | undefined): string {
 export function XauM1Analyzer() {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [balance, setBalance] = useState<number | null>(null);
+  const [symbolSpec, setSymbolSpec] = useState<{ tick_size: number; tick_value_loss: number; volume_min: number; volume_max: number; volume_step: number } | null>(null);
   const [riskPercent, setRiskPercent] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,9 +136,10 @@ export function XauM1Analyzer() {
     setLoading(true);
     setError(null);
     try {
-      const [candleResponse, accountResponse] = await Promise.all([
+      const [candleResponse, accountResponse, specResponse] = await Promise.all([
         fetch("/api/trading/mt5/candles/XAUUSD/M1?count=120", { cache: "no-store" }),
         fetch("/api/trading/mt5/account", { cache: "no-store" }),
+        fetch("/api/trading/mt5/symbol-spec/XAUUSD", { cache: "no-store" }),
       ]);
       const candlePayload = await candleResponse.json().catch(() => ({}));
       if (!candleResponse.ok) {
@@ -160,6 +162,19 @@ export function XauM1Analyzer() {
       } else {
         setBalance(null);
       }
+      if (specResponse.ok) {
+        const specPayload = await specResponse.json().catch(() => ({})) as Record<string, unknown>;
+        const candidate = {
+          tick_size: numeric(specPayload.tick_size),
+          tick_value_loss: numeric(specPayload.tick_value_loss),
+          volume_min: numeric(specPayload.volume_min),
+          volume_max: numeric(specPayload.volume_max),
+          volume_step: numeric(specPayload.volume_step),
+        };
+        if (Object.values(candidate).every((v) => v !== null && v > 0)) {
+          setSymbolSpec(candidate as { tick_size: number; tick_value_loss: number; volume_min: number; volume_max: number; volume_step: number });
+        } else setSymbolSpec(null);
+      } else setSymbolSpec(null);
       setUpdatedAt(Date.now());
     } catch (err) {
       setAnalysis(null);
@@ -183,8 +198,20 @@ export function XauM1Analyzer() {
     const stopLoss = isBuy ? entry - distance : entry + distance;
     const takeProfit = isBuy ? entry + distance * 2 : entry - distance * 2;
     const riskAmount = balance !== null ? balance * riskPercent / 100 : null;
-    return { entry, stopLoss, takeProfit, distance, riskAmount };
-  }, [analysis, balance, riskPercent]);
+    const riskPerLot = symbolSpec
+      ? (Math.abs(entry - stopLoss) / symbolSpec.tick_size) * symbolSpec.tick_value_loss
+      : null;
+    const rawLots = riskAmount !== null && riskPerLot !== null && riskPerLot > 0
+      ? riskAmount / riskPerLot : null;
+    const lots = rawLots !== null && symbolSpec
+      ? Math.floor((rawLots + 1e-10) / symbolSpec.volume_step) * symbolSpec.volume_step
+      : null;
+    const minLotRisk = symbolSpec && riskPerLot !== null
+      ? riskPerLot * symbolSpec.volume_min : null;
+    const lotAllowed = lots !== null && symbolSpec !== null &&
+      lots >= symbolSpec.volume_min && lots <= symbolSpec.volume_max;
+    return { entry, stopLoss, takeProfit, distance, riskAmount, riskPerLot, lots, minLotRisk, lotAllowed };
+  }, [analysis, balance, riskPercent, symbolSpec]);
 
   const latest = analysis?.candles[analysis.candles.length - 1];
 
@@ -244,13 +271,16 @@ export function XauM1Analyzer() {
                 <select id="m1-risk" value={riskPercent} onChange={(e) => setRiskPercent(Number(e.target.value))} className="block mt-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 text-sm">
                   <option value={0.5}>0,5%</option><option value={1}>1%</option><option value={2}>2%</option><option value={2.5}>2,5%</option><option value={5}>5%</option>
                 </select>
-                <p className="text-xs font-semibold mt-1">{levels.riskAmount !== null ? `${fmt(levels.riskAmount)} ${" "}` : "—"} {balance !== null ? "számla pénznemben" : "számlaegyenleg nem elérhető"}</p>
+                <p className="text-xs font-semibold mt-1">{levels.riskAmount !== null ? fmt(levels.riskAmount) : "—"} USD tervezett kockázat</p>
+                <p className="text-xs mt-1">Számított lotméret: {levels.lotAllowed ? levels.lots?.toFixed(2) : "NEM ENGEDÉLYEZHETŐ"}</p>
+                {symbolSpec && levels.minLotRisk !== null && !levels.lotAllowed && <p className="text-xs text-rose-600 mt-1">A minimum {symbolSpec.volume_min.toFixed(2)} lot becsült vesztesége SL-nél {fmt(levels.minLotRisk)} USD, ami meghaladja a választott {fmt(levels.riskAmount)} USD kockázati keretet.</p>}
+                {!symbolSpec && <p className="text-xs text-amber-600 mt-1">A szimbólum specifikációja nem érhető el; lotméret nem számítható.</p>}
               </div>
             </div>
           )}
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             {updatedAt ? `Utolsó frissítés: ${new Date(updatedAt).toLocaleTimeString("hu-HU")}` : ""}
-            {" · "}A belépő/SL/TP szimulációs árszintek, nem megbízások. A pénzbeli kockázat becslése csak a számlaegyenleg százaléka; lotméretet nem számol.
+            {" · "}A lotméret a Vantage MT5 tick- és volumenadataiból számított becslés. Csak olvasási/szimulációs adat: nem küld megbízást, és margin-ellenőrzést sem végez.
           </p>
         </>
       )}
