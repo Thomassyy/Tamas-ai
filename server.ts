@@ -1865,14 +1865,15 @@ async function startServer() {
         signal: AbortSignal.timeout(10000), redirect: "error",
       });
       const calculated = await calcResponse.json().catch(() => ({})) as { riskPercent?: number; riskAmount?: number; source?: string };
-      if (!calcResponse.ok || calculated.source !== "MT5_ORDER_CALC_PROFIT" || !Number.isFinite(calculated.riskPercent) || (calculated.riskPercent ?? 0) <= 0) throw new Error("Az MT5 nem tudta hitelesen kiszámítani az új pozíció kockázatát.");
+      const riskPercent = calculated.riskPercent;
+      if (!calcResponse.ok || calculated.source !== "MT5_ORDER_CALC_PROFIT" || typeof riskPercent !== "number" || !Number.isFinite(riskPercent) || riskPercent <= 0) throw new Error("Az MT5 nem tudta hitelesen kiszámítani az új pozíció kockázatát.");
       const positions: OpenPositionLike[] = (mt5.positions ?? []).map((p) => ({ id: String(p.ticket ?? ""), direction: p.type === 0 ? "BUY" : "SELL", entryPrice: Number(p.entry ?? 0), riskPercent: Number(p.riskPercent) }));
-      const validation = validateOrderServerSide({ ...body, riskPercent: calculated.riskPercent, todayLossPercent: mt5.dailyLossPercent, openPositions: positions });
+      const validation = validateOrderServerSide({ ...body, riskPercent, todayLossPercent: mt5.dailyLossPercent, openPositions: positions });
       const checks = validation.checks.map((check) => check.name.toLowerCase().includes("összes") || check.name.toLowerCase().includes("total")
-        ? { ...check, passed: (mt5.openRiskPercent ?? Infinity) + calculated.riskPercent <= IMMUTABLE_TRADING_RULES.maxTotalOpenRiskPercent, message: "MT5 meglévő nyitott kockázat + MT5 által számított új pozíció kockázata." }
+        ? { ...check, passed: (mt5.openRiskPercent ?? Infinity) + riskPercent <= IMMUTABLE_TRADING_RULES.maxTotalOpenRiskPercent, message: "MT5 meglévő nyitott kockázat + MT5 által számított új pozíció kockázata." }
         : check);
       const allPassed = checks.every((check) => check.passed);
-      res.json({ approvedForDryRun: allPassed, autoExecutionAllowed: false, authoritativeRiskSource: "MT5", calculatedRiskPercent: calculated.riskPercent, calculatedRiskAmount: calculated.riskAmount, mt5DailyLossPercent: mt5.dailyLossPercent, mt5OpenRiskPercent: mt5.openRiskPercent, mt5PositionCount: mt5.positions?.length ?? 0, effectiveTakeProfit: validation.effectiveTakeProfit, autoSelectedTp: validation.autoSelectedTp, riskRewardRatio: validation.riskRewardRatio, checks, summary: allPassed ? "Az MT5 kockázatszámítása és a szerveroldali ellenőrzések megfeleltek. Ez csak száraz teszt; valódi megbízás nem indul." : "Legalább egy szerveroldali kockázati szabály nem teljesült. Valódi megbízás nem indul." });
+      res.json({ approvedForDryRun: allPassed, autoExecutionAllowed: false, authoritativeRiskSource: "MT5", calculatedRiskPercent: riskPercent, calculatedRiskAmount: calculated.riskAmount, mt5DailyLossPercent: mt5.dailyLossPercent, mt5OpenRiskPercent: mt5.openRiskPercent, mt5PositionCount: mt5.positions?.length ?? 0, effectiveTakeProfit: validation.effectiveTakeProfit, autoSelectedTp: validation.autoSelectedTp, riskRewardRatio: validation.riskRewardRatio, checks, summary: allPassed ? "Az MT5 kockázatszámítása és a szerveroldali ellenőrzések megfeleltek. Ez csak száraz teszt; valódi megbízás nem indul." : "Legalább egy szerveroldali kockázati szabály nem teljesült. Valódi megbízás nem indul." });
     } catch (error) { res.status(503).json({ approvedForDryRun: false, autoExecutionAllowed: false, error: error instanceof Error ? error.message : "MT5 kockázati adatok nem érhetők el.", summary: "Biztonsági leállás: az MT5 kockázati ellenőrzése nem teljesült." }); }
   });
 
