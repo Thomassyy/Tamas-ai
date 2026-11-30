@@ -82,6 +82,7 @@ function rsi(values: number[], period = 14): number {
     avgGain = (avgGain * (period - 1) + Math.max(0, change)) / period;
     avgLoss = (avgLoss * (period - 1) + Math.max(0, -change)) / period;
   }
+  if (avgGain === 0 && avgLoss === 0) return 50;
   if (avgLoss === 0) return 100;
   return 100 - 100 / (1 + avgGain / avgLoss);
 }
