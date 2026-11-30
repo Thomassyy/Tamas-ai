@@ -236,9 +236,13 @@ function validateOrderServerSide(params: {
   const riskPercent = Number(params.riskPercent);
   const todayLossPercent = Number(params.todayLossPercent ?? 0);
   const signalId = typeof params.signalId === "string" ? params.signalId.trim() : "";
-  const openPositions = Array.isArray(params.openPositions)
-    ? params.openPositions.slice(0, 50)
-    : [];
+  const openPositions = Array.isArray(params.openPositions) ? params.openPositions : [];
+  const openPositionCountOk = openPositions.length <= 50;
+  const openPositionRiskDataOk = openPositionCountOk && openPositions.every((p) => {
+    const value = p?.riskPercent;
+    return typeof value === "number" && Number.isFinite(value) && value > 0 &&
+      value <= IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent;
+  });
 
   const checks: { name: string; passed: boolean; message: string }[] = [];
 
@@ -290,17 +294,12 @@ function validateOrderServerSide(params: {
       : `Egy pozíció tervezett kockázata 0% és ${IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent}% között lehet.`,
   });
 
-  const existingOpenRisk = openPositions.reduce((acc, p) => {
-    const r = Number(p?.riskPercent ?? 0);
-    return Number.isFinite(r) && r > 0 ? acc + r : acc;
-  }, 0);
-  const projectedTotalOpenRisk = Number(
-    (
-      existingOpenRisk +
-      (Number.isFinite(riskPercent) && riskPercent > 0 ? riskPercent : 0)
-    ).toFixed(2)
-  );
+  const existingOpenRisk = openPositions.reduce((acc, p) => acc + Number(p.riskPercent), 0);
+  const projectedTotalOpenRisk = openPositionRiskDataOk
+    ? Number((existingOpenRisk + (Number.isFinite(riskPercent) && riskPercent > 0 ? riskPercent : 0)).toFixed(2))
+    : Number.POSITIVE_INFINITY;
   const totalRiskOk =
+    openPositionRiskDataOk &&
     singleRiskOk &&
     projectedTotalOpenRisk <= IMMUTABLE_TRADING_RULES.maxTotalOpenRiskPercent;
 
@@ -308,7 +307,11 @@ function validateOrderServerSide(params: {
     name: "Összes nyitott pozíció együttes kockázata (max. 5%)",
     passed: totalRiskOk,
     message: totalRiskOk
-      ? `Nyitott pozíciók (${openPositions.length} db) + új pozíció együttes kockázata: ${projectedTotalOpenRisk}% / ${IMMUTABLE_TRADING_RULES.maxTotalOpenRiskPercent}% (darabszám-korlát nincs).`
+      ? `Nyitott pozíciók (${openPositions.length} db) + új pozíció együttes kockázata: ${projectedTotalOpenRisk}% / ${IMMUTABLE_TRADING_RULES.maxTotalOpenRiskPercent}%.`
+      : !openPositionCountOk
+      ? "Több mint 50 nyitott pozíció érkezett; a hiányos lista miatt az új ügylet biztonsági okból tiltva."
+      : !openPositionRiskDataOk
+      ? "Legalább egy nyitott pozíció kockázati adata hiányzik vagy érvénytelen; az új ügylet tiltva."
       : `Az összes nyitott pozíció együttes kockázata (${projectedTotalOpenRisk}%) meghaladná az ${IMMUTABLE_TRADING_RULES.maxTotalOpenRiskPercent}%-os korlátot.`,
   });
 
