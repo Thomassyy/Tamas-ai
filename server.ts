@@ -1715,6 +1715,17 @@ async function startServer() {
     void proxyMt5ReadOnly("/tick/XAUUSD", res)
   );
 
+  app.get("/api/trading/mt5/candles/XAUUSD/M1", (req: Request, res: Response) => {
+    const rawCount = req.query.count;
+    const count = rawCount === undefined ? 120 : Number(rawCount);
+    if (!Number.isInteger(count) || count < 2 || count > 500) {
+      res.status(400).setHeader("Cache-Control", "no-store");
+      res.json({ error: "A gyertyák száma 2 és 500 közötti egész szám lehet." });
+      return;
+    }
+    void proxyMt5ReadOnly(`/candles/XAUUSD/M1?count=${count}`, res);
+  });
+
   app.get("/api/trading/readiness", (_req: Request, res: Response) => {
     const gate = checkMt5LiveSecurityGate();
 
