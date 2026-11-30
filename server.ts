@@ -1746,6 +1746,20 @@ async function startServer() {
   app.get("/api/trading/mt5/risk-state", (_req: Request, res: Response) =>
     void proxyMt5ReadOnly("/risk-state", res)
   );
+  app.post("/api/trading/mt5/calculate-risk", async (req: Request, res: Response) => {
+    const gate = checkMt5LiveSecurityGate();
+    if (!gate.bridgeUrlValid || !gate.bridgeTokenConfigured || !gate.safeBridgeUrl) {
+      res.status(503).setHeader("Cache-Control", "no-store").json({ error: "Az MT5 Bridge nincs megfelelően beállítva." }); return;
+    }
+    try {
+      const response = await fetch(gate.safeBridgeUrl + "/calculate-risk", {
+        method: "POST", headers: { Authorization: "Bearer " + (process.env.VANTAGE_MT5_BRIDGE_TOKEN ?? "").trim(), "Content-Type": "application/json" },
+        body: JSON.stringify(req.body ?? {}), signal: AbortSignal.timeout(10000), redirect: "error",
+      });
+      const data = await response.json().catch(() => ({}));
+      res.status(response.status).setHeader("Cache-Control", "no-store").json(data);
+    } catch (error) { res.status(502).setHeader("Cache-Control", "no-store").json({ error: error instanceof Error ? error.message : "MT5 risk calculation unavailable" }); }
+  });
   app.get("/api/trading/mt5/tick/XAUUSD", (_req: Request, res: Response) =>
     void proxyMt5ReadOnly("/tick/XAUUSD", res)
   );
