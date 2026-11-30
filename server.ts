@@ -1669,6 +1669,52 @@ async function startServer() {
     }
   });
 
+  // Authenticated server-side proxy to the local read-only MT5 Bridge.
+  // Only fixed GET endpoints are exposed; no order placement/modification routes exist.
+  const proxyMt5ReadOnly = async (bridgePath: string, res: Response) => {
+    const gate = checkMt5LiveSecurityGate();
+    if (!gate.bridgeUrlConfigured || !gate.bridgeUrlValid || !gate.bridgeTokenConfigured) {
+      res.status(503).setHeader("Cache-Control", "no-store");
+      res.json({ error: "Az MT5 Bridge URL vagy token nincs megfelelően beállítva a szerveren." });
+      return;
+    }
+    try {
+      const response = await fetch(`${gate.safeBridgeUrl}${bridgePath}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${gate.bridgeToken}` },
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = await response.json().catch(() => ({}));
+      res.status(response.status).setHeader("Cache-Control", "no-store");
+      res.json(response.ok ? data : {
+        error: typeof (data as { detail?: unknown }).detail === "string"
+          ? (data as { detail: string }).detail
+          : `Az MT5 Bridge hibát adott (HTTP ${response.status}).`,
+      });
+    } catch (err) {
+      res.status(502).setHeader("Cache-Control", "no-store");
+      res.json({
+        error: err instanceof Error
+          ? `Nem érhető el az MT5 Bridge: ${err.message}`
+          : "Nem érhető el az MT5 Bridge.",
+      });
+    }
+  };
+
+  app.get("/api/trading/mt5/health", (_req: Request, res: Response) =>
+    void proxyMt5ReadOnly("/health", res)
+  );
+  app.get("/api/trading/mt5/account", (_req: Request, res: Response) =>
+    void proxyMt5ReadOnly("/account", res)
+  );
+  app.get("/api/trading/mt5/positions", (_req: Request, res: Response) =>
+    void proxyMt5ReadOnly("/positions", res)
+  );
+  app.get("/api/trading/mt5/tick/XAUUSD", (_req: Request, res: Response) =>
+    void proxyMt5ReadOnly("/tick/XAUUSD", res)
+  );
+
   app.get("/api/trading/readiness", (_req: Request, res: Response) => {
     const gate = checkMt5LiveSecurityGate();
 
