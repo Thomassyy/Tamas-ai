@@ -1718,6 +1718,10 @@ async function startServer() {
     void proxyMt5ReadOnly("/tick/XAUUSD", res)
   );
 
+  app.get("/api/trading/mt5/symbol-spec/XAUUSD", (_req: Request, res: Response) =>
+    void proxyMt5ReadOnly("/symbol-spec/XAUUSD", res)
+  );
+
   app.get("/api/trading/mt5/candles/XAUUSD/M1", (req: Request, res: Response) => {
     const rawCount = req.query.count;
     const count = rawCount === undefined ? 120 : Number(rawCount);
