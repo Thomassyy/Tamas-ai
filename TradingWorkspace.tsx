@@ -457,7 +457,9 @@ export function TradingWorkspace({
 
   const handleRunDryValidation = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (validatingDryRun) return;
     setValidatingDryRun(true);
+    setDryResult(null);
     try {
       const res = await fetch("/api/trading/validate-order", {
         method: "POST",
@@ -474,10 +476,54 @@ export function TradingWorkspace({
           openPositions: dryOpenPositions,
         }),
       });
-      const data = await res.json();
-      setDryResult(data);
-    } catch {
-      // Ignore
+      const raw = await res.json().catch(() => null);
+      if (!res.ok) {
+        const message =
+          raw && typeof raw.error === "string"
+            ? raw.error
+            : `A kockázatellenőrzés nem sikerült (HTTP ${res.status}).`;
+        setDryResult({
+          approvedForDryRun: false,
+          autoExecutionAllowed: false,
+          checks: [{ name: "Szerverellenőrzés", passed: false, message }],
+          summary: message,
+        });
+        return;
+      }
+      const safeChecks = Array.isArray(raw?.checks)
+        ? raw.checks.filter(
+            (item: unknown): item is { name: string; passed: boolean; message: string } =>
+              !!item &&
+              typeof item === "object" &&
+              typeof (item as { name?: unknown }).name === "string" &&
+              typeof (item as { passed?: unknown }).passed === "boolean" &&
+              typeof (item as { message?: unknown }).message === "string"
+          )
+        : [];
+      setDryResult({
+        approvedForDryRun: raw?.approvedForDryRun === true,
+        autoExecutionAllowed: false,
+        checks: safeChecks.length
+          ? safeChecks
+          : [{
+              name: "Szerverellenőrzés",
+              passed: false,
+              message: "A szerver nem adott érvényes ellenőrzési listát.",
+            }],
+        summary:
+          typeof raw?.summary === "string"
+            ? raw.summary
+            : "A szerver válasza hiányos vagy érvénytelen; a teszt nem engedélyezett.",
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Hálózati hiba a kockázatellenőrzés közben.";
+      setDryResult({
+        approvedForDryRun: false,
+        autoExecutionAllowed: false,
+        checks: [{ name: "Kapcsolat", passed: false, message }],
+        summary: message,
+      });
     } finally {
       setValidatingDryRun(false);
     }
