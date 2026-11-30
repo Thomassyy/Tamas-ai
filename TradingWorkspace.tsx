@@ -1990,6 +1990,67 @@ export function TradingWorkspace({
                   </div>
                 </div>
               ) : null}
+
+              {!loadingReadiness && !readiness && (
+                <div className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/60 space-y-3">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                        Élő MT5 adatkapcsolat – csak olvasás
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        XAUUSD árfolyam, számlaegyenleg és nyitott pozíciók lekérdezése.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void fetchMt5ReadOnly()}
+                      disabled={loadingMt5}
+                      className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      {loadingMt5 ? "Lekérdezés..." : "MT5 adatok frissítése"}
+                    </button>
+                  </div>
+                  {mt5Error && (
+                    <p className="text-xs text-rose-600 dark:text-rose-400">{mt5Error}</p>
+                  )}
+                  {mt5Snapshot && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Kapcsolat</p>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                          {mt5Snapshot.health.terminal_connected ? "Kapcsolódva" : "Nincs kapcsolat"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">XAUUSD BID / ASK</p>
+                        <p className="text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
+                          {Number.isFinite(mt5Snapshot.tick.tick?.bid) ? mt5Snapshot.tick.tick?.bid?.toFixed(2) : "—"}
+                          {" / "}
+                          {Number.isFinite(mt5Snapshot.tick.tick?.ask) ? mt5Snapshot.tick.tick?.ask?.toFixed(2) : "—"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Számlaegyenleg</p>
+                        <p className="text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
+                          {Number.isFinite(mt5Snapshot.account.account?.balance)
+                            ? `${mt5Snapshot.account.account?.balance?.toFixed(2)} ${mt5Snapshot.account.account?.currency ?? ""}`
+                            : "—"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Nyitott pozíciók</p>
+                        <p className="text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
+                          {mt5Snapshot.positions.count ?? "—"} db
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Ez a kapcsolat nem nyit, nem módosít és nem zár kereskedési megbízást.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Right: Multi-position Dry-Run Risk Guardrail Tester */}
