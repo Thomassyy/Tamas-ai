@@ -180,17 +180,17 @@ function checkMt5LiveSecurityGate() {
     }
   }
 
-  const liveSafetyGatePassed =
-    bridgeUrlConfigured &&
-    bridgeUrlValid &&
-    bridgeTokenConfigured &&
-    autotradeReadyFlag;
+  // The installed Python Bridge exposes GET-only read operations.
+  // Never enable order execution through environment flags alone.
+  const executionBridgeImplemented = false;
+  const liveSafetyGatePassed = false;
 
   return {
     bridgeUrlConfigured,
     bridgeUrlValid,
     bridgeTokenConfigured,
     autotradeReadyFlag,
+    executionBridgeImplemented,
     liveSafetyGatePassed,
     safeBridgeUrl,
     bridgeToken: rawToken,
