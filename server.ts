@@ -171,11 +171,9 @@ function checkMt5LiveSecurityGate() {
     }
   }
 
-  const liveSafetyGatePassed =
-    bridgeUrlConfigured &&
-    bridgeUrlValid &&
-    bridgeTokenConfigured &&
-    autotradeReadyFlag;
+  // A jelenlegi Python Bridge kizárólag GET/READ_ONLY végpontokat biztosít.
+  // Ezért semmilyen környezeti változóval nem engedélyezhet valódi megbízásokat.
+  const liveSafetyGatePassed = false;
 
   return {
     bridgeUrlConfigured,
@@ -184,7 +182,6 @@ function checkMt5LiveSecurityGate() {
     autotradeReadyFlag,
     liveSafetyGatePassed,
     safeBridgeUrl,
-    bridgeToken: rawToken,
   };
 }
 
@@ -433,72 +430,15 @@ function validateOrderServerSide(params: {
 }
 
 async function executeMt5BridgeOrder(
-  action: "open" | "close",
-  payload: Record<string, unknown>,
-  autonomousEnabled: boolean
+  _action: "open" | "close",
+  _payload: Record<string, unknown>,
+  _autonomousEnabled: boolean
 ): Promise<{ executed: boolean; status: string; bridgeResponse?: unknown }> {
-  if (!autonomousEnabled) {
-    return {
-      executed: false,
-      status:
-        "Az önálló működési mód (Autonomous Mode) jelenleg nincs engedélyezve a felületen.",
-    };
-  }
-
-  const gate = checkMt5LiveSecurityGate();
-  if (!gate.liveSafetyGatePassed) {
-    const missing: string[] = [];
-    if (!gate.bridgeUrlConfigured || !gate.bridgeUrlValid) {
-      missing.push("érvényes HTTPS VANTAGE_MT5_BRIDGE_URL");
-    }
-    if (!gate.bridgeTokenConfigured) {
-      missing.push("VANTAGE_MT5_BRIDGE_TOKEN");
-    }
-    if (!gate.autotradeReadyFlag) {
-      missing.push('VANTAGE_MT5_AUTOTRADE_READY="true"');
-    }
-    return {
-      executed: false,
-      status: `Valódi MT5 végrehajtás biztonsági okból blokkolva. Hiányzó szerveroldali feltételek: ${missing.join(", ")}.`,
-    };
-  }
-
-  try {
-    const response = await fetch(`${gate.safeBridgeUrl}/orders/${action}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${gate.bridgeToken}`,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(10000),
-    });
-
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return {
-        executed: false,
-        status: `A Vantage MT5 Bridge hibaüzenettel tért vissza (HTTP ${response.status}).`,
-        bridgeResponse: data,
-      };
-    }
-
-    return {
-      executed: true,
-      status:
-        action === "open"
-          ? "Pozíció sikeresen megnyitva a csatlakoztatott Vantage MT5 számlán."
-          : "Pozíció sikeresen lezárva a csatlakoztatott Vantage MT5 számlán.",
-      bridgeResponse: data,
-    };
-  } catch (err) {
-    return {
-      executed: false,
-      status: `Nem sikerült kapcsolódni a Vantage MT5 Bridge szerverhez: ${
-        err instanceof Error ? err.message : "Ismeretlen hálózati hiba"
-      }`,
-    };
-  }
+  return {
+    executed: false,
+    status:
+      "A csatlakoztatott MT5 Bridge jelenleg csak olvasási módú (árfolyam, számla és nyitott pozíciók). Valódi megbízás nyitása vagy zárása biztonsági okból le van tiltva.",
+  };
 }
 
 const TAMAS_AI_TOOLS: FunctionDeclaration[] = [
@@ -1538,11 +1478,83 @@ async function startServer() {
           label: "Valódi Vantage MT5 Bridge HTTPS + Token + Ready ellenőrzés",
           passed: gate.liveSafetyGatePassed,
           detail: gate.liveSafetyGatePassed
-            ? "Minden szerveroldali MT5 Bridge feltétel teljesült — önálló végrehajtás engedélyezve az aktivált önálló módban."
-            : "A szerveroldali MT5 Bridge még nincs élesítve (hiányzó VANTAGE_MT5_BRIDGE_URL / TOKEN / VANTAGE_MT5_AUTOTRADE_READY=\"true\"), ezért valós MT5 megbízások biztonsági blokkolás alatt állnak.",
+            ? "A read-only Bridge nem fogad kereskedési megbízásokat. Az automatikus végrehajtás ettől függetlenül tiltva marad."
+            : "A jelenlegi Bridge csak árfolyamot, számlaadatokat és nyitott pozíciókat olvas. Valódi megbízás nyitása és zárása le van tiltva.",
         },
       ],
     });
+  });
+
+  // Read-only MT5 proxy: a titkos Bridge-token kizárólag a szerveren marad.
+  const proxyReadOnlyMt5 = async (bridgePath: string, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const rawUrl = (process.env.VANTAGE_MT5_BRIDGE_URL ?? "").trim();
+    const token = (process.env.VANTAGE_MT5_BRIDGE_TOKEN ?? "").trim();
+
+    if (!rawUrl || !token) {
+      res.status(503).json({
+        error: "Az MT5 read-only Bridge URL vagy token még nincs beállítva a szerveren.",
+      });
+      return;
+    }
+
+    let baseUrl = "";
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "https:" || isBlockedPrivateHost(parsed.hostname)) {
+        res.status(400).json({ error: "A Bridge címének érvényes, nyilvános HTTPS címnek kell lennie." });
+        return;
+      }
+      baseUrl = parsed.toString().replace(/\/$/, "");
+    } catch {
+      res.status(400).json({ error: "Érvénytelen MT5 Bridge URL." });
+      return;
+    }
+
+    try {
+      const response = await fetch(`${baseUrl}/${bridgePath}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10000),
+        redirect: "error",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        res.status(response.status >= 500 ? 502 : response.status).json({
+          error:
+            response.status === 401
+              ? "A Bridge elutasította a hitelesítést. Ellenőrizd a szerveroldali Bridge tokent."
+              : `Az MT5 Bridge hibával válaszolt (HTTP ${response.status}).`,
+        });
+        return;
+      }
+      res.json(data);
+    } catch {
+      res.status(502).json({
+        error: "Nem érhető el az MT5 read-only Bridge. Ellenőrizd, hogy a számítógép és a Cloudflare Tunnel fut-e.",
+      });
+    }
+  };
+
+  app.get("/api/trading/mt5/health", (_req: Request, res: Response) => {
+    void proxyReadOnlyMt5("health", res);
+  });
+
+  app.get("/api/trading/mt5/account", (_req: Request, res: Response) => {
+    void proxyReadOnlyMt5("account", res);
+  });
+
+  app.get("/api/trading/mt5/positions", (_req: Request, res: Response) => {
+    void proxyReadOnlyMt5("positions", res);
+  });
+
+  app.get("/api/trading/mt5/tick/:symbol", (req: Request, res: Response) => {
+    const symbol = String(req.params.symbol ?? "");
+    if (!/^[A-Za-z0-9._-]{1,32}$/.test(symbol)) {
+      res.status(400).json({ error: "Érvénytelen MT5 szimbólum." });
+      return;
+    }
+    void proxyReadOnlyMt5(`tick/${encodeURIComponent(symbol)}`, res);
   });
 
   app.post("/api/trading/validate-order", (req: Request, res: Response) => {
