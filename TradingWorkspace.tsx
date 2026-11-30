@@ -172,6 +172,7 @@ export function TradingWorkspace({
   const [dryTp, setDryTp] = useState("2671.0");
   const [dryAutoTp, setDryAutoTp] = useState(true);
   const [dryRisk, setDryRisk] = useState("2.5");
+  const [dryVolume, setDryVolume] = useState("0.01");
   const [drySignalId, setDrySignalId] = useState("NY_CONT_02");
   const [dryTodayLoss, setDryTodayLoss] = useState("0");
   const [dryResult, setDryResult] = useState<{
@@ -468,8 +469,7 @@ export function TradingWorkspace({
           stopLoss: Number(drySl),
           takeProfit: dryAutoTp ? 0 : Number(dryTp),
           targetRiskReward: IMMUTABLE_MIN_RISK_REWARD,
-          riskPercent: Number(dryRisk),
-          todayLossPercent: Number(dryTodayLoss),
+          volume: Number(dryVolume),
           signalId: drySignalId,
           openPositions: dryOpenPositions,
         }),
@@ -2143,6 +2143,7 @@ export function TradingWorkspace({
                 </div>
               </div>
 
+              <div className="grid grid-cols-3 gap-2 mb-2"><div><label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Lotméret (MT5 számításhoz)</label><input type="number" min="0.01" step="0.01" value={dryVolume} onChange={(e) => setDryVolume(e.target.value)} className="w-full h-9 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono tabular-nums" /></div><div className="col-span-2 flex items-end text-[10px] text-slate-500 dark:text-slate-400">A 0,01 csak tesztalapérték; a tényleges lotméretet ellenőrizd a bróker korlátai szerint.</div></div>
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
