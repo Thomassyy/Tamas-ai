@@ -5,6 +5,7 @@ on:
     branches:
       - feature/persistent-memory-postgres
       - feature/postgres-memory-api
+      - mt5-riskstate-render-integration
   workflow_dispatch:
 
 jobs:
