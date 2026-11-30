@@ -1548,6 +1548,10 @@ async function startServer() {
     void proxyReadOnlyMt5("positions", res);
   });
 
+  app.get("/api/trading/mt5/risk-state", (_req: Request, res: Response) => {
+    void proxyReadOnlyMt5("risk-state", res);
+  });
+
   app.get("/api/trading/mt5/tick/:symbol", (req: Request, res: Response) => {
     const symbol = String(req.params.symbol ?? "");
     if (!/^[A-Za-z0-9._-]{1,32}$/.test(symbol)) {
