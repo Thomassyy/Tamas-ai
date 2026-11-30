@@ -38,26 +38,26 @@ function normalizeCandles(payload: unknown): Candle[] {
     }
   }
 
-  return rows.map((row) => {
+  return rows.flatMap((row): Candle[] => {
     const item = row as Record<string, unknown>;
     const rawTime = item.time ?? item.timestamp ?? item.date;
-    const time = typeof rawTime === "string" && !/^\d+(\.\d+)?$/.test(rawTime)
+    const time = typeof rawTime === "string" && !/^\\d+(\\.\\d+)?$/.test(rawTime)
       ? (Number.isFinite(Date.parse(rawTime)) ? Date.parse(rawTime) / 1000 : null)
       : numeric(rawTime);
     const open = numeric(item.open ?? item.Open);
     const high = numeric(item.high ?? item.High);
     const low = numeric(item.low ?? item.Low);
     const close = numeric(item.close ?? item.Close);
-    if (time === null || open === null || high === null || low === null || close === null) return null;
-    return {
+    if (time === null || open === null || high === null || low === null || close === null) return [];
+    return [{
       time,
       open,
       high,
       low,
       close,
       tick_volume: numeric(item.tick_volume ?? item.volume) ?? undefined,
-    };
-  }).filter((c): c is Candle => c !== null).sort((a, b) => a.time - b.time);
+    }];
+  }).sort((a, b) => a.time - b.time);
 }
 
 function ema(values: number[], period: number): number {
