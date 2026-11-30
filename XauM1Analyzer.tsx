@@ -40,7 +40,10 @@ function normalizeCandles(payload: unknown): Candle[] {
 
   return rows.map((row) => {
     const item = row as Record<string, unknown>;
-    const time = numeric(item.time ?? item.timestamp ?? item.date);
+    const rawTime = item.time ?? item.timestamp ?? item.date;
+    const time = typeof rawTime === "string" && !/^\d+(\.\d+)?$/.test(rawTime)
+      ? (Number.isFinite(Date.parse(rawTime)) ? Date.parse(rawTime) / 1000 : null)
+      : numeric(rawTime);
     const open = numeric(item.open ?? item.Open);
     const high = numeric(item.high ?? item.High);
     const low = numeric(item.low ?? item.Low);
