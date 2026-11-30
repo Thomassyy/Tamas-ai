@@ -54,6 +54,14 @@ import {
 
 type TradingSubTab = "journal" | "autonomous" | "learning" | "backtest" | "vantage";
 
+interface Mt5ReadOnlySnapshot {
+  health: { ok?: boolean; terminal_connected?: boolean; mode?: string };
+  account: { account?: { balance?: number; equity?: number; currency?: string } };
+  positions: { count?: number };
+  tick: { symbol?: string; tick?: { bid?: number; ask?: number; time?: number } };
+}
+
+
 interface TradingWorkspaceProps {
   trades: XauTrade[];
   setTrades: React.Dispatch<React.SetStateAction<XauTrade[]>>;
@@ -144,6 +152,9 @@ export function TradingWorkspace({
   // Vantage readiness & multi-position dry-run validator state
   const [readiness, setReadiness] = useState<VantageReadinessResponse | null>(null);
   const [loadingReadiness, setLoadingReadiness] = useState(false);
+  const [mt5Snapshot, setMt5Snapshot] = useState<Mt5ReadOnlySnapshot | null>(null);
+  const [loadingMt5, setLoadingMt5] = useState(false);
+  const [mt5Error, setMt5Error] = useState<string | null>(null);
   const [dryOpenPositions, setDryOpenPositions] = useState<OpenPositionPreview[]>([
     {
       id: "sim_open_1",
@@ -223,6 +234,34 @@ export function TradingWorkspace({
       void fetchReadiness();
     }
   }, [readiness]);
+
+
+  const fetchMt5ReadOnly = async () => {
+    setLoadingMt5(true);
+    setMt5Error(null);
+    try {
+      const readJson = async (url: string) => {
+        const response = await fetch(url, { cache: "no-store" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.error || `MT5 adatlekérési hiba (HTTP ${response.status}).`);
+        }
+        return data;
+      };
+      const [health, account, positions, tick] = await Promise.all([
+        readJson("/api/trading/mt5/health"),
+        readJson("/api/trading/mt5/account"),
+        readJson("/api/trading/mt5/positions"),
+        readJson("/api/trading/mt5/tick/XAUUSD"),
+      ]);
+      setMt5Snapshot({ health, account, positions, tick } as Mt5ReadOnlySnapshot);
+    } catch (err) {
+      setMt5Snapshot(null);
+      setMt5Error(err instanceof Error ? err.message : "Nem sikerült lekérni az MT5 adatokat.");
+    } finally {
+      setLoadingMt5(false);
+    }
+  };
 
   useEffect(() => {
     if (!autoTpEnabled) return;
@@ -1894,6 +1933,65 @@ export function TradingWorkspace({
                   </div>
                 </div>
               ) : null}
+            </div>
+
+            <div className="lg:col-span-7 p-5 rounded-2xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/60 space-y-3">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Élő MT5 adatkapcsolat – csak olvasás
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    XAUUSD árfolyam, számlaegyenleg és nyitott pozíciók lekérdezése.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchMt5ReadOnly()}
+                  disabled={loadingMt5}
+                  className="px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {loadingMt5 ? "Lekérdezés..." : "MT5 adatok frissítése"}
+                </button>
+              </div>
+              {mt5Error && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">{mt5Error}</p>
+              )}
+              {mt5Snapshot && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Kapcsolat</p>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                      {mt5Snapshot.health.terminal_connected ? "Kapcsolódva" : "Nincs kapcsolat"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">XAUUSD BID / ASK</p>
+                    <p className="text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
+                      {Number.isFinite(mt5Snapshot.tick.tick?.bid) ? mt5Snapshot.tick.tick?.bid?.toFixed(2) : "—"}
+                      {" / "}
+                      {Number.isFinite(mt5Snapshot.tick.tick?.ask) ? mt5Snapshot.tick.tick?.ask?.toFixed(2) : "—"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Számlaegyenleg</p>
+                    <p className="text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
+                      {Number.isFinite(mt5Snapshot.account.account?.balance)
+                        ? `${mt5Snapshot.account.account?.balance?.toFixed(2)} ${mt5Snapshot.account.account?.currency ?? ""}`
+                        : "—"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Nyitott pozíciók</p>
+                    <p className="text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
+                      {mt5Snapshot.positions.count ?? "—"} db
+                    </p>
+                  </div>
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Ez a kapcsolat nem nyit, nem módosít és nem zár kereskedési megbízást.
+              </p>
             </div>
 
             {/* Right: Multi-position Dry-Run Risk Guardrail Tester */}
