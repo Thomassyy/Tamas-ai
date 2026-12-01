@@ -15,7 +15,7 @@ const isProduction = process.env.NODE_ENV === "production";
 
 const IMMUTABLE_TRADING_RULES = Object.freeze({
   symbol: "XAUUSD",
-  maxPositionCountLimit: null,
+  maxPositionCountLimit: 1,
   maxRiskPerTradePercent: 1,
   maxTotalOpenRiskPercent: 5,
   maxDailyLossPercent: 5,
