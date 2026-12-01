@@ -129,7 +129,7 @@ export function TradingWorkspace({
   const [stopLoss, setStopLoss] = useState("2642.0");
   const [takeProfit, setTakeProfit] = useState("2666.0");
   const [autoTpEnabled, setAutoTpEnabled] = useState(true);
-  const [riskPercent, setRiskPercent] = useState("2.5");
+  const [riskPercent, setRiskPercent] = useState("1");
   const [pnlAmount, setPnlAmount] = useState("500");
   const [pnlPercent, setPnlPercent] = useState("5");
   const [tradeDate, setTradeDate] = useState(() => getTodayIsoDate());
@@ -162,7 +162,7 @@ export function TradingWorkspace({
       direction: "BUY",
       entryPrice: 2648.0,
       stopLoss: 2641.0,
-      riskPercent: 2.5,
+      riskPercent: 1,
       signalId: "LDN_BOS_01",
     },
   ]);
@@ -171,7 +171,7 @@ export function TradingWorkspace({
   const [drySl, setDrySl] = useState("2647.0");
   const [dryTp, setDryTp] = useState("2671.0");
   const [dryAutoTp, setDryAutoTp] = useState(true);
-  const [dryRisk, setDryRisk] = useState("2.5");
+  const [dryRisk, setDryRisk] = useState("1");
   const [dryVolume, setDryVolume] = useState("0.01");
   const [drySignalId, setDrySignalId] = useState("NY_CONT_02");
   const [dryTodayLoss, setDryTodayLoss] = useState("0");
@@ -1229,7 +1229,7 @@ export function TradingWorkspace({
                       : "A valós Vantage MT5 végrehajtás jelenleg biztonsági védelem alatt várakozik (szerveroldali VANTAGE_MT5_BRIDGE_URL / TOKEN / AUTOTRADE_READY beállítása szükséges a Secrets panelen)."}
                   </p>
                   <p className="text-slate-500 dark:text-slate-400">
-                    Kockázati korlátok zárolva: kötelező Stop Loss · max. 5% pozíciónként és összesen · max. 20% napi veszteség · AI nem módosíthatja.
+                    Kockázati korlátok zárolva: kötelező Stop Loss · max. 1% pozíciónként · max. 5% összesített kockázat · max. 5% napi veszteség · AI nem módosíthatja.
                   </p>
                 </div>
               </div>
