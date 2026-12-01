@@ -1038,8 +1038,8 @@ export function TradingWorkspace({
                     </h3>
                     <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-1.5">
                     <p className="text-sm font-semibold text-slate-900 dark:text-white">Önálló XAUUSD motor</p>
-                    <p className="text-xs text-slate-600 dark:text-slate-300">Állapot: {readiness.autonomousEngineEnabled ? "engedélyezve szerveroldalon" : "kikapcsolva"} · Vészleállító: {readiness.emergencyStopActive ? "AKTÍV" : "nem aktív"}</p>
-                    {readiness.autonomousStrategy && <p className="text-xs text-slate-500 dark:text-slate-400">Stratégia: {readiness.autonomousStrategy}</p>}
+                    <p className="text-xs text-slate-600 dark:text-slate-300">Állapot: {readiness?.autonomousEngineEnabled ? "engedélyezve szerveroldalon" : "kikapcsolva"} · Vészleállító: {readiness?.emergencyStopActive ? "AKTÍV" : "nem aktív"}</p>
+                    {readiness?.autonomousStrategy && <p className="text-xs text-slate-500 dark:text-slate-400">Stratégia: {readiness?.autonomousStrategy}</p>}
                     <p className="text-xs text-slate-500 dark:text-slate-400">Külön ügyletenkénti jóváhagyás nincs a tervezett automata működésben; a biztonsági kapuk minden ciklusban kötelezőek.</p>
                   </div>
 
