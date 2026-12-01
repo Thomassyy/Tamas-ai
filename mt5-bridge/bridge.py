@@ -1,4 +1,5 @@
 import os
+import math
 from datetime import datetime, timezone
 from typing import Any
 import MetaTrader5 as mt5
@@ -229,6 +230,15 @@ def candles_m1(symbol: str, count: int = 120, authorization: str | None = Header
         mt5.shutdown()
 
 
+def market_filling_mode(info: Any) -> int:
+    """Choose only a broker-advertised market filling mode; fail closed otherwise."""
+    flags = int(getattr(info, "filling_mode", 0) or 0)
+    if flags & int(mt5.SYMBOL_FILLING_FOK):
+        return int(mt5.ORDER_FILLING_FOK)
+    if flags & int(mt5.SYMBOL_FILLING_IOC):
+        return int(mt5.ORDER_FILLING_IOC)
+    raise HTTPException(status_code=503, detail="A bróker nem hirdetett támogatott FOK/IOC végrehajtási módot.")
+
 def live_execution_enabled() -> bool:
     return os.environ.get("MT5_LIVE_EXECUTION_ENABLED", "").lower() == "true" and os.environ.get("MT5_LIVE_EXECUTION_CONFIRMATION", "") == "I_ACCEPT_LIVE_TRADING_RISK"
 
@@ -275,7 +285,8 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             raise HTTPException(status_code=503, detail="SL-veszteség nem számítható.")
         budget = float(account.balance) * risk_pct / 100
         step = float(info.volume_step)
-        volume = min(float(info.volume_max), round((budget / abs(float(per_lot)) // step) * step, 8))
+        raw_volume = (budget / abs(float(per_lot))) / step
+        volume = min(float(info.volume_max), round(math.floor(raw_volume + 1e-12) * step, 8))
         if volume < float(info.volume_min):
             raise HTTPException(status_code=400, detail="Biztonságos lotméret kisebb a bróker minimumánál.")
         new_loss = mt5.order_calc_profit(typ, symbol, volume, price, sl)
@@ -290,12 +301,12 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             total_loss += max(0, -float(loss))
         if new_loss is None or abs(float(new_loss)) > budget * 1.001 or (total_loss + abs(float(new_loss))) / float(account.balance) * 100 > 5:
             raise HTTPException(status_code=423, detail="Az egyedi vagy összesített 5%-os kockázati korlát sérülne.")
-        req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": volume, "type": typ, "price": price, "sl": sl, "tp": tp, "deviation": 20, "magic": 261201, "comment": ("TAMAS:"+signal[-20:])[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": mt5.ORDER_FILLING_IOC}
+        req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": volume, "type": typ, "price": price, "sl": sl, "tp": tp, "deviation": 20, "magic": 261201, "comment": ("TAMAS:"+signal[-20:])[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": market_filling_mode(info)}
         check = mt5.order_check(req)
         if check is None or int(check.retcode) != 0:
             raise HTTPException(status_code=400, detail="MT5 order_check elutasította: " + str(serial(check)))
         result = mt5.order_send(req)
-        if result is None or int(result.retcode) not in (int(mt5.TRADE_RETCODE_DONE), int(mt5.TRADE_RETCODE_PLACED)):
+        if result is None or int(result.retcode) != int(mt5.TRADE_RETCODE_DONE) or int(getattr(result, 'deal', 0) or 0) <= 0:
             raise HTTPException(status_code=502, detail="MT5 nem igazolta a megbízást: " + str(serial(result)))
         return {"executed": True, "mode": "LIVE", "ticket": int(result.order), "deal": int(result.deal), "volume": volume, "price": float(result.price or price), "riskAmount": abs(float(new_loss)), "riskPercent": abs(float(new_loss))/float(account.balance)*100, "retcode": int(result.retcode), "comment": str(result.comment)}
     finally:
@@ -313,16 +324,22 @@ def close_order(payload: dict[str, Any] = Body(...), authorization: str | None =
         if not positions or str(positions[0].symbol).upper() != "XAUUSD":
             raise HTTPException(status_code=404, detail="A megadott XAUUSD pozíció nem található.")
         p = positions[0]
+        account, terminal = mt5.account_info(), mt5.terminal_info()
+        if account is None or terminal is None or not terminal.connected or not account.trade_allowed or not terminal.trade_allowed:
+            raise HTTPException(status_code=423, detail="MT5 terminál/számla nem engedélyezi a kereskedést.")
+        info = mt5.symbol_info(p.symbol)
+        if info is None:
+            raise HTTPException(status_code=503, detail="Az XAUUSD bróker-specifikációja nem érhető el.")
         tick = mt5.symbol_info_tick(p.symbol)
         if tick is None:
             raise HTTPException(status_code=503, detail="Aktuális ár nem érhető el.")
         is_buy = p.type == mt5.POSITION_TYPE_BUY
-        req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": p.symbol, "position": int(p.ticket), "volume": float(p.volume), "type": mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY, "price": float(tick.bid if is_buy else tick.ask), "deviation": 20, "magic": 261201, "comment": "TAMAS:close", "type_time": mt5.ORDER_TIME_GTC, "type_filling": mt5.ORDER_FILLING_IOC}
+        req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": p.symbol, "position": int(p.ticket), "volume": float(p.volume), "type": mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY, "price": float(tick.bid if is_buy else tick.ask), "deviation": 20, "magic": 261201, "comment": "TAMAS:close", "type_time": mt5.ORDER_TIME_GTC, "type_filling": market_filling_mode(info)}
         check = mt5.order_check(req)
         if check is None or int(check.retcode) != 0:
             raise HTTPException(status_code=400, detail="MT5 zárási ellenőrzés elutasította: " + str(serial(check)))
         result = mt5.order_send(req)
-        if result is None or int(result.retcode) != int(mt5.TRADE_RETCODE_DONE):
+        if result is None or int(result.retcode) != int(mt5.TRADE_RETCODE_DONE) or int(getattr(result, "deal", 0) or 0) <= 0:
             raise HTTPException(status_code=502, detail="MT5 zárás nem igazolt: " + str(serial(result)))
         return {"executed": True, "mode": "LIVE", "ticket": ticket, "deal": int(result.deal), "retcode": int(result.retcode)}
     finally:
