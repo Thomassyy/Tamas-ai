@@ -7,6 +7,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 import type { Content, FunctionDeclaration, Part } from "@google/genai";
 import { listPersonalMemories, savePersonalMemory, deletePersonalMemories } from "./database/memoryStore";
+import { runPaperTradingCycle } from "./database/paperTrading";
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === "production";
@@ -2092,8 +2093,30 @@ async function startServer() {
     });
   }
 
+  let paperCycleRunning = false;
+  const runPaperCycle = async () => {
+    if (paperCycleRunning || !process.env.DATABASE_URL) return;
+    const bridge = checkMt5LiveSecurityGate();
+    if (!bridge.bridgeUrlValid || !bridge.bridgeTokenConfigured || !bridge.safeBridgeUrl) return;
+    paperCycleRunning = true;
+    try {
+      const response = await fetch(bridge.safeBridgeUrl + "/candles/XAUUSD/M1?count=120", {
+        headers: { Authorization: "Bearer " + (process.env.VANTAGE_MT5_BRIDGE_TOKEN ?? "").trim() },
+        signal: AbortSignal.timeout(12000), redirect: "error",
+      });
+      if (!response.ok) throw new Error("MT5 M1 paper feed HTTP " + response.status);
+      const payload = await response.json() as { mode?: string; closedCandlesOnly?: boolean; candles?: unknown[] };
+      if (payload.mode !== "READ_ONLY" || payload.closedCandlesOnly !== true || !Array.isArray(payload.candles)) throw new Error("MT5 M1 feed is not verified as closed, read-only candles.");
+      const candles = payload.candles.map((item) => { const c = item as Record<string, unknown>; return { time:Number(c.time), open:Number(c.open), high:Number(c.high), low:Number(c.low), close:Number(c.close) }; });
+      const result = await runPaperTradingCycle(candles);
+      console.log("TAMÁS AI paper-learning cycle:", JSON.stringify(result));
+    } catch (error) { console.error("TAMÁS AI paper-learning cycle stopped safely:", error); }
+    finally { paperCycleRunning = false; }
+  };
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`TAMÁS AI szerver elindult: http://localhost:${PORT}`);
+    void runPaperCycle();
+    setInterval(() => void runPaperCycle(), 60_000);
   });
 }
 
