@@ -41,6 +41,8 @@ export async function runPaperTradingCycle(candles:Candle[]) {
   const client=await database().connect();
   try {
     await client.query("BEGIN");
+    // Serialize paper cycles across server instances, not just within one process.
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [ownerId]);
     // Idempotent runtime migration: older Render databases may not yet have
     // the paper-learning tables even when the application itself is deployed.
     await client.query(`
