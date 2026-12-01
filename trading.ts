@@ -105,6 +105,9 @@ export interface VantageReadinessResponse {
   symbol: "XAUUSD";
   autoTradingEnabled: boolean;
   liveSafetyGatePassed: boolean;
+  autonomousEngineEnabled?: boolean;
+  emergencyStopActive?: boolean;
+  autonomousStrategy?: string;
   bridgeUrlConfigured: boolean;
   bridgeUrlValid: boolean;
   bridgeTokenConfigured: boolean;
