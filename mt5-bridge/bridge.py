@@ -34,6 +34,39 @@ def serial(value: Any) -> Any:
     if isinstance(value, datetime): return value.isoformat()
     return value
 
+def calculate_daily_risk(account: Any, positions: Any) -> dict[str, float]:
+    """Today's realized and floating P/L, based on UTC MT5 history boundaries."""
+    now_utc = datetime.now(timezone.utc)
+    day_start_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    deals = mt5.history_deals_get(day_start_utc, now_utc)
+    if deals is None:
+        code, message = mt5.last_error()
+        raise HTTPException(status_code=503, detail=f"MT5 daily history unavailable: {code} {message}")
+    realized = sum(
+        float(getattr(d, "profit", 0.0) or 0.0)
+        + float(getattr(d, "commission", 0.0) or 0.0)
+        + float(getattr(d, "swap", 0.0) or 0.0)
+        + float(getattr(d, "fee", 0.0) or 0.0)
+        for d in deals
+    )
+    floating = sum(
+        float(getattr(p, "profit", 0.0) or 0.0)
+        + float(getattr(p, "swap", 0.0) or 0.0)
+        for p in positions
+    )
+    balance = float(account.balance)
+    day_start_balance = balance - realized
+    if not math.isfinite(day_start_balance) or day_start_balance <= 0:
+        raise HTTPException(status_code=503, detail="Invalid start-of-day balance; daily risk unavailable")
+    daily_total = realized + floating
+    return {
+        "realizedPnl": realized,
+        "floatingPnl": floating,
+        "dailyNetPnl": daily_total,
+        "dayStartBalance": day_start_balance,
+        "dailyLossPercent": max(0.0, -daily_total) / day_start_balance * 100.0,
+    }
+
 @app.get("/health")
 def health(authorization: str | None = Header(default=None)):
     authorize(authorization); connect()
@@ -128,21 +161,8 @@ def risk_state(authorization: str | None = Header(default=None)):
             code, message = mt5.last_error()
             raise HTTPException(status_code=503, detail=f"MT5 risk data unavailable: {code} {message}")
 
-        now = datetime.now().astimezone()
-        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        deals = mt5.history_deals_get(day_start, now)
-        if deals is None:
-            code, message = mt5.last_error()
-            raise HTTPException(status_code=503, detail=f"MT5 daily history unavailable: {code} {message}")
-
-        # Include realized deal components; fail closed if MT5 cannot provide history.
-        daily_net = sum(
-            float(getattr(d, "profit", 0.0) or 0.0)
-            + float(getattr(d, "commission", 0.0) or 0.0)
-            + float(getattr(d, "swap", 0.0) or 0.0)
-            + float(getattr(d, "fee", 0.0) or 0.0)
-            for d in deals
-        )
+        daily = calculate_daily_risk(account, positions)
+        daily_net = daily["dailyNetPnl"]
         balance = float(account.balance)
         if balance <= 0:
             raise HTTPException(status_code=503, detail="Invalid account balance; risk snapshot unavailable")
@@ -173,7 +193,6 @@ def risk_state(authorization: str | None = Header(default=None)):
                 "riskPercent": (risk_amount / balance * 100.0) if risk_amount is not None else None,
             })
 
-        daily_loss_amount = max(0.0, -daily_net)
         return {
             "mode": "READ_ONLY",
             "source": "MT5_ACCOUNT_AND_HISTORY",
@@ -181,7 +200,10 @@ def risk_state(authorization: str | None = Header(default=None)):
             "balance": balance,
             "equity": float(account.equity),
             "dailyNetPnl": daily_net,
-            "dailyLossPercent": daily_loss_amount / balance * 100.0,
+            "dailyRealizedPnl": daily["realizedPnl"],
+            "floatingPnl": daily["floatingPnl"],
+            "dayStartBalance": daily["dayStartBalance"],
+            "dailyLossPercent": daily["dailyLossPercent"],
             "openRiskAmount": total_open_risk if risk_complete else None,
             "openRiskPercent": total_open_risk / balance * 100.0 if risk_complete else None,
             "riskComplete": risk_complete,
@@ -259,25 +281,41 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             raise HTTPException(status_code=400, detail="Csak XAUUSD BUY/SELL és érvényes signalId engedélyezett.")
         if not (0 < risk_pct <= 5 and 0 < sl < float("inf") and 0 < tp < float("inf")):
             raise HTTPException(status_code=400, detail="Érvénytelen SL/TP/kockázat; max. 5% engedélyezett.")
-        now = datetime.now().astimezone()
-        deals = mt5.history_deals_get(now.replace(hour=0, minute=0, second=0, microsecond=0), now)
-        if deals is None or account.balance <= 0:
-            raise HTTPException(status_code=503, detail="Napi előzmény vagy egyenleg nem ellenőrizhető.")
-        daily_net = sum(float(getattr(d, "profit", 0) or 0) + float(getattr(d, "commission", 0) or 0) + float(getattr(d, "swap", 0) or 0) + float(getattr(d, "fee", 0) or 0) for d in deals)
-        if max(0, -daily_net) / float(account.balance) * 100 >= 20:
-            raise HTTPException(status_code=423, detail="20%-os napi veszteséglimit elérve.")
-        positions = mt5.positions_get(symbol=symbol)
-        if positions is None:
-            raise HTTPException(status_code=503, detail="Nyitott pozíciók nem kérdezhetők le.")
+        all_positions = mt5.positions_get()
+        if all_positions is None or account.balance <= 0:
+            raise HTTPException(status_code=503, detail="Nyitott pozíciók vagy egyenleg nem ellenőrizhető.")
+        daily = calculate_daily_risk(account, all_positions)
+        if daily["dailyLossPercent"] >= 5:
+            raise HTTPException(status_code=423, detail="5%-os napi veszteséglimit elérve (a lebegő eredménnyel együtt).")
+        positions = [p for p in all_positions if str(p.symbol).upper() == symbol]
         if any(str(p.comment).endswith(signal[-20:]) for p in positions):
             raise HTTPException(status_code=409, detail="Duplikált jelzés.")
         info, tick = mt5.symbol_info(symbol), mt5.symbol_info_tick(symbol)
         if info is None or tick is None or not mt5.symbol_select(symbol, True) or info.trade_mode == mt5.SYMBOL_TRADE_MODE_DISABLED:
             raise HTTPException(status_code=503, detail="XAUUSD instrumentum nem kereskedhető.")
+        if direction == "BUY" and info.trade_mode == mt5.SYMBOL_TRADE_MODE_SHORTONLY:
+            raise HTTPException(status_code=423, detail="A bróker jelenleg nem enged BUY irányú XAUUSD ügyletet.")
+        if direction == "SELL" and info.trade_mode == mt5.SYMBOL_TRADE_MODE_LONGONLY:
+            raise HTTPException(status_code=423, detail="A bróker jelenleg nem enged SELL irányú XAUUSD ügyletet.")
         typ = mt5.ORDER_TYPE_BUY if direction == "BUY" else mt5.ORDER_TYPE_SELL
         price = float(tick.ask if direction == "BUY" else tick.bid)
         if (direction == "BUY" and not sl < price < tp) or (direction == "SELL" and not tp < price < sl):
             raise HTTPException(status_code=400, detail="SL/TP rossz oldalon van a valós piaci árhoz képest.")
+        tick_size = float(getattr(info, "trade_tick_size", 0.0) or info.point or 0.0)
+        point = float(info.point or 0.0)
+        if tick_size <= 0 or point <= 0:
+            raise HTTPException(status_code=503, detail="A bróker ár-lépés specifikációja nem érhető el.")
+        price_tolerance = max(1e-9, tick_size * 1e-6)
+        for label, level in (("Stop Loss", sl), ("Take Profit", tp)):
+            if abs(round(level / tick_size) * tick_size - level) > price_tolerance:
+                raise HTTPException(status_code=400, detail=f"{label} nem illeszkedik a bróker {tick_size} ár-lépéséhez.")
+        min_stop_distance = float(getattr(info, "trade_stops_level", 0) or 0) * point
+        if direction == "BUY":
+            sl_distance, tp_distance = price - sl, tp - price
+        else:
+            sl_distance, tp_distance = sl - price, price - tp
+        if sl_distance + price_tolerance < min_stop_distance or tp_distance + price_tolerance < min_stop_distance:
+            raise HTTPException(status_code=400, detail=f"Az SL/TP közelebb van a piachoz, mint a bróker minimum {min_stop_distance} ár-távolsága.")
         if abs(tp-price) / abs(price-sl) < 2:
             raise HTTPException(status_code=400, detail="Minimum 1:2 R:R nem teljesül.")
         per_lot = mt5.order_calc_profit(typ, symbol, 1.0, price, sl)
