@@ -8,6 +8,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import type { Content, FunctionDeclaration, Part } from "@google/genai";
 import { listPersonalMemories, savePersonalMemory, deletePersonalMemories } from "./database/memoryStore";
 import { runPaperTradingCycle } from "./database/paperTrading";
+import { runAutonomousXauCycle } from "./autonomousXauEngine";
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === "production";
@@ -1838,6 +1839,24 @@ async function startServer() {
     void proxyMt5ReadOnly(`/candles/XAUUSD/M1?count=${count}`, res);
   });
 
+  app.get("/api/trading/autonomous/status", (_req: Request, res: Response) => {
+    const gate = checkMt5LiveSecurityGate();
+    const enabled = (process.env.TAMAS_XAU_AUTOTRADE_ENABLED ?? "").trim().toLowerCase() === "true";
+    const emergencyStop = (process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH ?? "").trim().toLowerCase() === "true";
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      symbol: "XAUUSD",
+      strategy: "M1 EMA20/EMA50 + RSI14 + ATR14",
+      enabled,
+      emergencyStop,
+      serverLiveGatePassed: gate.liveSafetyGatePassed,
+      bridgeConfigured: gate.bridgeUrlValid && gate.bridgeTokenConfigured,
+      ready: enabled && !emergencyStop && gate.liveSafetyGatePassed,
+      guardrails: { maxRiskPerTradePercent: 1, maxTotalOpenRiskPercent: 5, maxDailyLossPercent: 5, minRiskReward: 2 },
+      note: "A LIVE végrehajtáshoz a Windows Bridge külön engedélye és az MT5 kereskedési jogosultsága is szükséges."
+    });
+  });
+
   app.get("/api/trading/readiness", (_req: Request, res: Response) => {
     const gate = checkMt5LiveSecurityGate();
 
@@ -1851,6 +1870,9 @@ async function startServer() {
       autotradeReadyFlag: gate.autotradeReadyFlag,
       executionBridgeImplemented: gate.executionBridgeImplemented,
       executionEnabledFlag: gate.executionEnabledFlag,
+      autonomousEngineEnabled: (process.env.TAMAS_XAU_AUTOTRADE_ENABLED ?? "").trim().toLowerCase() === "true",
+      emergencyStopActive: (process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH ?? "").trim().toLowerCase() === "true",
+      autonomousStrategy: "XAUUSD M1 EMA20/EMA50 + RSI14 + ATR14 (kísérleti, nem garantált)",
       guardrails: {
         requireStopLoss: IMMUTABLE_TRADING_RULES.requireStopLoss,
         autoSelectTakeProfit: IMMUTABLE_TRADING_RULES.autoSelectTakeProfit,
@@ -2149,6 +2171,30 @@ async function startServer() {
     });
   }
 
+  let autonomousXauCycleRunning = false;
+  const runAutonomousXauCycleSafely = async () => {
+    if (autonomousXauCycleRunning ||
+        (process.env.TAMAS_XAU_AUTOTRADE_ENABLED ?? "").trim().toLowerCase() !== "true" ||
+        (process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH ?? "").trim().toLowerCase() === "true") return;
+    const gate = checkMt5LiveSecurityGate();
+    if (!gate.safeBridgeUrl || !gate.bridgeTokenConfigured) return;
+    autonomousXauCycleRunning = true;
+    try {
+      const result = await runAutonomousXauCycle({
+        bridgeUrl: gate.safeBridgeUrl,
+        bridgeToken: gate.bridgeToken,
+        serverGatePassed: gate.liveSafetyGatePassed,
+      });
+      if (!["ALREADY_PROCESSED", "NO_SIGNAL", "POSITION_HELD"].includes(String(result.state))) {
+        console.log("TAMÁS AI autonomous XAUUSD cycle:", JSON.stringify(result));
+      }
+    } catch (error) {
+      console.error("TAMÁS AI autonomous XAUUSD cycle safely blocked:", error);
+    } finally {
+      autonomousXauCycleRunning = false;
+    }
+  };
+
   let paperCycleRunning = false;
   const runPaperCycle = async () => {
     if (paperCycleRunning || !process.env.DATABASE_URL) return;
@@ -2172,7 +2218,9 @@ async function startServer() {
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`TAMÁS AI szerver elindult: http://localhost:${PORT}`);
     void runPaperCycle();
+    void runAutonomousXauCycleSafely();
     setInterval(() => void runPaperCycle(), 60_000);
+    setInterval(() => void runAutonomousXauCycleSafely(), 60_000);
   });
 }
 
