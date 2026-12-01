@@ -623,7 +623,7 @@ const TAMAS_AI_TOOLS: FunctionDeclaration[] = [
   {
     name: "log_xau_trade",
     description:
-      "Önállóan rögzít egy lezárt XAUUSD ügyletet a kereskedési naplóba. Kötelező a Stop Loss és max 5% kockázat.",
+      "Önállóan rögzít egy lezárt XAUUSD ügyletet a kereskedési naplóba. Kötelező a Stop Loss és max 1% kockázat.",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -660,7 +660,7 @@ const TAMAS_AI_TOOLS: FunctionDeclaration[] = [
       properties: {
         riskPerTradePercent: {
           type: Type.NUMBER,
-          description: "Kockázat ügyletenként (max 5%).",
+          description: "Kockázat ügyletenként (max 1%).",
         },
         minRiskReward: {
           type: Type.NUMBER,
@@ -1143,7 +1143,7 @@ function buildSystemInstruction(mode: AssistantMode, autonomousEnabled: boolean)
     "Mindig természetes, helyes, választékos magyar nyelven válaszolj, hacsak a felhasználó kifejezetten nem kér más nyelvet.",
     "Ha a felhasználó korábbi beszélgetésekre, XAUUSD kereskedési naplóra, statisztikákra, tanulságokra, grafikon/piaci elemzésre vagy pozíciókezelésre kérdez rá, használd a rendelkezésedre álló eszközöket (get_past_conversations, get_trading_journal_and_stats, get_retained_lessons, save_trading_lesson, log_xau_trade, run_strategy_backtest, open_xau_position, close_xau_position).",
     `Az önálló működési mód állapota jelenleg: ${autonomousEnabled ? "BEKAPCSOLVA (külön jóváhagyás nélkül elindíthatod a műveleteket, ha minden biztonsági feltétel teljesül)" : "KIKAPCSOLVA (elemzésekhez és olvasáshoz használhatod az eszközöket, de éles MT5 pozíciónyitást csak bekapcsolt önálló mód + aktív biztonsági feltételek mellett végezhetsz)"}.`,
-    "MEGVÁLTOZTATHATATLAN BIZTONSÁGI ÉS KOCKÁZATI SZABÁLYOK: Soha ne lépd túl és soha ne módosítsd a limiteket! Automatikusan választott Take Profit (ha nincs külön megadva, a szerver a Stop Loss alapján választja); kötelező a Stop Loss minden pozíciónál; minimum 1:2 kockázat/nyereség arány kötelező; több különálló pozíció nyitható; egy pozíció tervezett kockázata legfeljebb 1%; az összes nyitott pozíció együttes kockázata legfeljebb 1%; a napi maximális veszteség 5%; azonos jelzésre tilos dupla pozíciót nyitni; az összefüggő pozíciók kockázatát együtt kell figyelni.",
+    "MEGVÁLTOZTATHATATLAN BIZTONSÁGI ÉS KOCKÁZATI SZABÁLYOK: Soha ne lépd túl és soha ne módosítsd a limiteket! Automatikusan választott Take Profit (ha nincs külön megadva, a szerver a Stop Loss alapján választja); kötelező a Stop Loss minden pozíciónál; minimum 1:2 kockázat/nyereség arány kötelező; több különálló pozíció nyitható; egy pozíció tervezett kockázata legfeljebb 1%; az összes nyitott pozíció együttes kockázata legfeljebb 5%; a napi maximális veszteség 5%; azonos jelzésre tilos dupla pozíciót nyitni; az összefüggő pozíciók kockázatát együtt kell figyelni.",
     "Ha a felhasználó képgenerálást vagy új kép rajzolását kéri, udvariasan és egyértelműen jelezd neki, hogy a TAMÁS AI ingyenes alapváltozatában a képgenerálás jelenleg nem aktív, mert a képgeneráló modellek fizetős API-kulcsot igényelnek.",
     "Soha ne találj ki hamis adatokat vagy végrehajtott MT5 megbízásokat; mindig a tool válaszaiban szereplő valós eredményt közöld.",
   ].join(" ");
@@ -1866,7 +1866,7 @@ async function startServer() {
       architectureNotes: [
         "Automatikusan választott Take Profit: minden új megbízásnál a rendszer automatikusan is kiválaszthatja a Take Profit szintet a belépő és a Stop Loss alapján legalább 1:2 kockázat/nyereség aránnyal.",
         "Minimum 1:2 kockázat/nyereség arány és kötelező Stop Loss: 1:2 alatti vagy Stop Loss nélküli pozíciót a szerver azonnal elutasít.",
-        "Több pozíció nyitásának lehetősége: nincs előre rögzített darabszám-korlát, amíg az egyedi és összesített nyitott kockázat <= 5%, a napi veszteség < 5%.",
+        "Több pozíció nyitásának lehetősége: nincs előre rögzített darabszám-korlát, amíg az egyedi kockázat <= 1%, az összesített nyitott kockázat <= 5%, a napi veszteség < 5%.",
         "A valós Vantage MT5 végrehajtás csak a bridge oldali két külön engedélyezés és a szerveroldali HTTPS URL, token, READY és VANTAGE_MT5_EXECUTION_ENABLED=\"true\" együttes teljesülésekor aktiválható.",
       ],
       securityChecklist: [
@@ -1884,7 +1884,7 @@ async function startServer() {
         },
         {
           id: "aggregate-open-risk",
-          label: "Ügyletenként és összesen max. 5% kockázat (AI által nem módosítható)",
+          label: "Ügyletenként max. 1%, összesen max. 5% kockázat (AI által nem módosítható)",
           passed: true,
           detail: "Több pozíció is nyitható darabszám-korlát nélkül, de a nyitott pozíciók tervezett és összevont Stop Loss kockázata sosem lépheti túl az 5%-ot.",
         },
