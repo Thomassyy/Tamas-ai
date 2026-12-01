@@ -889,7 +889,7 @@ async function executeAutonomousTool(
     }
 
     case "run_strategy_backtest": {
-      const requestedRisk = Number(args.riskPerTradePercent ?? 2.5);
+      const requestedRisk = Number(args.riskPerTradePercent ?? 1);
       const safeRisk = Math.min(
         Math.max(requestedRisk, 0.5),
         IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent
@@ -2004,7 +2004,7 @@ async function startServer() {
         contents: prompt,
         config: {
           systemInstruction:
-            "Te a TAMÁS AI XAUUSD kereskedési elemző és tanulási asszisztense vagy. Kizárólag a kapott adatok alapján adj tárgyilagos, szakmai, magyar nyelvű elemzést. Soha ne javasold az 5%-os egyedi/összesített kockázati limit, a 5%-os napi veszteségkorlát vagy a minimum 1:2 kockázat/nyereség arány csökkentését, illetve a Stop Loss elhagyását.",
+            "Te a TAMÁS AI XAUUSD kereskedési elemző és tanulási asszisztense vagy. Kizárólag a kapott adatok alapján adj tárgyilagos, szakmai, magyar nyelvű elemzést. Soha ne javasold az 1%-os egyedi és 5%-os összesített kockázati limit, az 5%-os napi veszteségkorlát vagy a minimum 1:2 kockázat/nyereség arány csökkentését, illetve a Stop Loss elhagyását.",
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
