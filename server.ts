@@ -217,7 +217,7 @@ async function fetchAuthoritativeMt5RiskState(): Promise<Mt5RiskState> {
   const response = await fetch(`${gate.safeBridgeUrl}/risk-state`, {
     method: "GET",
     headers: { Authorization: `Bearer ${(process.env.VANTAGE_MT5_BRIDGE_TOKEN ?? "").trim()}` },
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(30000),
     redirect: "error",
   });
   if (!response.ok) throw new Error(`MT5 risk-state hiba: HTTP ${response.status}`);
@@ -533,12 +533,30 @@ async function executeMt5BridgeOrder(
       };
     }
 
+    const retcode = Number(data?.retcode);
+    const ticket = Number(data?.ticket);
+    const deal = Number(data?.deal);
+    const confirmedLiveExecution =
+      data?.executed === true &&
+      data?.mode === "LIVE" &&
+      Number.isFinite(ticket) && ticket > 0 &&
+      Number.isFinite(deal) && deal > 0 &&
+      Number.isFinite(retcode) && retcode === 10009;
+
+    if (!confirmedLiveExecution) {
+      return {
+        executed: false,
+        status: "A Bridge nem adott teljes, igazolt LIVE végrehajtási visszaigazolást; a művelet nem tekinthető végrehajtottnak.",
+        bridgeResponse: data,
+      };
+    }
+
     return {
       executed: true,
       status:
         action === "open"
-          ? "Pozíció sikeresen megnyitva a csatlakoztatott Vantage MT5 számlán."
-          : "Pozíció sikeresen lezárva a csatlakoztatott Vantage MT5 számlán.",
+          ? "A LIVE MT5 megbízás végrehajtását a Bridge visszaigazolta."
+          : "A LIVE MT5 pozíciózárást a Bridge visszaigazolta.",
       bridgeResponse: data,
     };
   } catch (err) {
