@@ -251,6 +251,8 @@ function validateOrderServerSide(params: {
   takeProfit?: number;
   targetRiskReward?: number;
   riskPercent?: number;
+  riskAmount?: number;
+  riskCurrency?: string;
   todayLossPercent?: number;
   signalId?: string;
   openPositions?: OpenPositionLike[];
@@ -319,7 +321,9 @@ function validateOrderServerSide(params: {
     passed: singleRiskOk,
     message: singleRiskOk
       ? `Egyedi kockázat rendben: ${riskPercent}% (plafon: ${IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent}%).`
-      : `Egy pozíció tervezett kockázata 0% és ${IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent}% között lehet.`,
+      : Number.isFinite(riskPercent) && riskPercent > IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent
+        ? `Az MT5 által számított kockázat ${riskPercent.toFixed(2)}% (${Number.isFinite(params.riskAmount) ? Number(params.riskAmount).toFixed(2) : "?"} ${params.riskCurrency ?? ""}), ez meghaladja az ${IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent}%-os határt.`
+        : `Az MT5 által számított kockázat nem érvényes vagy nulla (${Number.isFinite(riskPercent) ? riskPercent.toFixed(4) : "nem elérhető"}%).`,
   });
 
   const existingOpenRisk = openPositions.reduce((acc, p) => acc + Number(p.riskPercent), 0);
@@ -1864,11 +1868,11 @@ async function startServer() {
         body: JSON.stringify({ symbol: body.symbol, direction: body.direction, volume, entryPrice: body.entryPrice, stopLoss: body.stopLoss }),
         signal: AbortSignal.timeout(10000), redirect: "error",
       });
-      const calculated = await calcResponse.json().catch(() => ({})) as { riskPercent?: number; riskAmount?: number; source?: string };
+      const calculated = await calcResponse.json().catch(() => ({})) as { riskPercent?: number; riskAmount?: number; accountCurrency?: string; source?: string; detail?: string };
       const riskPercent = calculated.riskPercent;
       if (!calcResponse.ok || calculated.source !== "MT5_ORDER_CALC_PROFIT" || typeof riskPercent !== "number" || !Number.isFinite(riskPercent) || riskPercent <= 0) throw new Error("Az MT5 nem tudta hitelesen kiszámítani az új pozíció kockázatát.");
       const positions: OpenPositionLike[] = (mt5.positions ?? []).map((p) => ({ id: String(p.ticket ?? ""), direction: p.type === 0 ? "BUY" : "SELL", entryPrice: Number(p.entry ?? 0), riskPercent: Number(p.riskPercent) }));
-      const validation = validateOrderServerSide({ ...body, riskPercent, todayLossPercent: mt5.dailyLossPercent, openPositions: positions });
+      const validation = validateOrderServerSide({ ...body, riskPercent, riskAmount: calculated.riskAmount, riskCurrency: calculated.accountCurrency, todayLossPercent: mt5.dailyLossPercent, openPositions: positions });
       const checks = validation.checks.map((check) => check.name.toLowerCase().includes("összes") || check.name.toLowerCase().includes("total")
         ? { ...check, passed: (mt5.openRiskPercent ?? Infinity) + riskPercent <= IMMUTABLE_TRADING_RULES.maxTotalOpenRiskPercent, message: "MT5 meglévő nyitott kockázat + MT5 által számított új pozíció kockázata." }
         : check);
