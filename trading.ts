@@ -45,7 +45,7 @@ export interface TradingLesson {
 
 export interface StrategyParams {
   name: string;
-  riskPerTradePercent: number; // max 5
+  riskPerTradePercent: number; // max 1%
   minRiskReward: number;
   allowedSessions: TradingSession[];
   allowMultiplePositions: boolean; // korlátlan darabszám az 5%-os összkockázaton belül
