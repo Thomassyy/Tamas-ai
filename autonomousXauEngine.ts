@@ -6,6 +6,7 @@ type BridgeOptions = { bridgeUrl:string; bridgeToken:string; serverGatePassed:bo
 const MAGIC = 261201;
 const MAX_CANDLE_AGE_SECONDS = 180;
 const MAX_DAILY_LOSS_PERCENT = 5;
+let lastProcessedCandleTime = 0;
 
 function ema(values:number[], period:number):number {
   const k=2/(period+1);
@@ -78,6 +79,8 @@ export async function runAutonomousXauCycle(options:BridgeOptions) {
   const now=Math.floor(Date.now()/1000);
   if(now-analysis.last.time<0||now-analysis.last.time>MAX_CANDLE_AGE_SECONDS)
     return {state:"STALE_MARKET",message:"Az utolsó lezárt XAUUSD M1 gyertya elavult; nincs kereskedés."};
+  if(analysis.last.time<=lastProcessedCandleTime)return {state:"ALREADY_PROCESSED",candleTime:analysis.last.time};
+  lastProcessedCandleTime=analysis.last.time;
 
   const xauPositions=(risk.positions??[]).filter(p=>(p.symbol??"").toUpperCase()==="XAUUSD");
   const managed=xauPositions.filter(p=>Number(p.magic)===MAGIC&&(p.comment??"").startsWith("TAMAS:"));
