@@ -279,8 +279,8 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             raise HTTPException(status_code=423, detail="MT5 terminál/számla nem engedélyezi a kereskedést.")
         if symbol != "XAUUSD" or direction not in ("BUY", "SELL") or not signal or len(signal) > 48:
             raise HTTPException(status_code=400, detail="Csak XAUUSD BUY/SELL és érvényes signalId engedélyezett.")
-        if not (0 < risk_pct <= 5 and 0 < sl < float("inf") and 0 < tp < float("inf")):
-            raise HTTPException(status_code=400, detail="Érvénytelen SL/TP/kockázat; max. 5% engedélyezett.")
+        if not (0 < risk_pct <= 1 and 0 < sl < float("inf") and 0 < tp < float("inf")):
+            raise HTTPException(status_code=400, detail="Érvénytelen SL/TP/kockázat; max. 1% engedélyezett.")
         all_positions = mt5.positions_get()
         if all_positions is None or account.balance <= 0:
             raise HTTPException(status_code=503, detail="Nyitott pozíciók vagy egyenleg nem ellenőrizhető.")
@@ -338,7 +338,7 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
                 raise HTTPException(status_code=503, detail="Meglévő pozíciók kockázata nem számítható.")
             total_loss += max(0, -float(loss))
         if new_loss is None or abs(float(new_loss)) > budget * 1.001 or (total_loss + abs(float(new_loss))) / float(account.balance) * 100 > 5:
-            raise HTTPException(status_code=423, detail="Az egyedi vagy összesített 5%-os kockázati korlát sérülne.")
+            raise HTTPException(status_code=423, detail="Az egyedi 1%-os vagy összesített 5%-os kockázati korlát sérülne.")
         req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": volume, "type": typ, "price": price, "sl": sl, "tp": tp, "deviation": 20, "magic": 261201, "comment": ("TAMAS:"+signal[-20:])[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": market_filling_mode(info)}
         check = mt5.order_check(req)
         if check is None or int(check.retcode) != 0:
