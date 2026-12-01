@@ -1862,6 +1862,7 @@ async function startServer() {
     let bridgeHealthChecked = false;
     let bridgeReachable = false;
     let bridgeLiveExecutionEnabled = false;
+    let accountReal = false;
     let terminalConnected = false;
     let terminalTradeAllowed = false;
     if (gate.bridgeUrlValid && gate.safeBridgeUrl && gate.bridgeTokenConfigured && gate.bridgeToken) {
@@ -1876,10 +1877,12 @@ async function startServer() {
         if (response.ok) {
           const health = await response.json() as {
             ok?: boolean; liveExecutionEnabled?: boolean; terminal_connected?: boolean;
+            accountMode?: string; accountReal?: boolean;
             terminal?: { connected?: boolean; trade_allowed?: boolean };
           };
           bridgeReachable = health.ok === true;
           bridgeLiveExecutionEnabled = health.liveExecutionEnabled === true;
+          accountReal = health.accountReal === true && health.accountMode === "REAL";
           terminalConnected = health.terminal_connected === true || health.terminal?.connected === true;
           terminalTradeAllowed = health.terminal?.trade_allowed === true;
         }
@@ -1888,7 +1891,7 @@ async function startServer() {
       }
     }
     const liveExecutionReady = gate.liveSafetyGatePassed && bridgeReachable &&
-      bridgeLiveExecutionEnabled && terminalConnected && terminalTradeAllowed;
+      bridgeLiveExecutionEnabled && accountReal && terminalConnected && terminalTradeAllowed;
     const autonomousEngineEnabled = (process.env.TAMAS_XAU_AUTOTRADE_ENABLED ?? "").trim().toLowerCase() === "true";
     const emergencyStopActive = (process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH ?? "").trim().toLowerCase() === "true";
 
@@ -1900,6 +1903,7 @@ async function startServer() {
       bridgeHealthChecked,
       bridgeReachable,
       bridgeLiveExecutionEnabled,
+      accountReal,
       terminalConnected,
       terminalTradeAllowed,
       bridgeUrlConfigured: gate.bridgeUrlConfigured,
