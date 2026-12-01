@@ -672,7 +672,7 @@ export function TradingWorkspace({
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                 {stats.dailyLimitReached
                   ? "Figyelem: a napi 5%-os veszteséglimit elérve! Minden új pozíció zárolva."
-                  : readiness?.liveSafetyGatePassed && autonomousEnabled
+                  : readiness?.liveExecutionReady && autonomousEnabled
                   ? "Önálló AI mód aktív és a szerveroldali MT5 biztonsági kapu ellenőrzött — a TAMÁS AI külön jóváhagyás nélkül kezelhet pozíciókat az 1% / 5% korlátokon belül."
                   : "Több különálló XAUUSD jelzés esetén több pozíció is nyitható a 5%-os együttes kereten belül. Éles MT5 kereskedés csak aktív önálló mód és szerveroldali MT5 Bridge esetén indul."}
               </p>
@@ -1231,9 +1231,9 @@ export function TradingWorkspace({
                     Szerveroldali MT5 biztonsági kapu állapota:
                   </p>
                   <p className="text-slate-600 dark:text-slate-300">
-                    {readiness?.liveSafetyGatePassed
-                      ? "Éles Vantage MT5 Bridge csatlakozás hitelesítve (HTTPS + Token + Ready). Önálló végrehajtás engedélyezve az aktivált módban."
-                      : "A valós Vantage MT5 végrehajtás jelenleg biztonsági védelem alatt várakozik (szerveroldali VANTAGE_MT5_BRIDGE_URL / TOKEN / AUTOTRADE_READY beállítása szükséges a Secrets panelen)."}
+                    {readiness?.liveExecutionReady
+                      ? "A Windows Bridge és az MT5 terminál LIVE jogosultsága is ellenőrizve. Az automata csak az összes engedélyezett feltétel mellett indul."
+                      : "A LIVE végrehajtás zárolva: ellenőrizni kell a Bridge kapcsolatot, a Windows LIVE engedélyeket és az MT5 terminál kereskedési jogosultságát."}
                   </p>
                   <p className="text-slate-500 dark:text-slate-400">
                     Kockázati korlátok zárolva: kötelező Stop Loss · max. 1% pozíciónként · max. 5% összesített kockázat · max. 5% napi veszteség · AI nem módosíthatja.
@@ -1934,7 +1934,7 @@ export function TradingWorkspace({
                     <span>Vantage MT5 technikai és biztonsági ellenőrzés</span>
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {readiness?.liveSafetyGatePassed
+                    {readiness?.liveExecutionReady
                       ? "A szerveroldali LIVE kapu teljesült. Az automata csak akkor indul, ha a külön XAUUSD motor engedélyezett, a Windows Bridge is fel van oldva, és az MT5 kereskedést enged."
                       : "Nincs max. pozíciószám-korlát, a valódi MT5 végrehajtás a szerveroldali Bridge + Token + Ready beállításáig biztonsági blokkolás alatt áll."}
                   </p>
