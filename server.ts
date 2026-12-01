@@ -960,6 +960,37 @@ async function executeAutonomousTool(
     }
 
     case "open_xau_position": {
+      // Always use the live, server-verified MT5 snapshot for risk checks.
+      // Never trust the browser's appContext for current account exposure.
+      let authoritativeRisk: Mt5RiskState;
+      try {
+        authoritativeRisk = await fetchAuthoritativeMt5RiskState();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Az MT5 kockázati adatai nem érhetők el.";
+        clientActions.push({
+          type: "agent_log",
+          payload: {
+            actionType: "mt5_blocked",
+            summary: "Pozíciónyitás blokkolva: az MT5 kockázati állapota nem ellenőrizhető.",
+            details: message,
+          },
+        });
+        toolTraces.push("MT5 kockázati adatok hiánya miatt biztonsági leállás");
+        return {
+          executed: false,
+          riskPassed: false,
+          checks: [],
+          message: "Biztonsági leállás: az MT5 aktuális nyitott pozíciói és napi vesztesége nem ellenőrizhető. Új ügylet nem engedélyezett.",
+        };
+      }
+
+      const authoritativePositions: OpenPositionLike[] = (authoritativeRisk.positions ?? []).map((p) => ({
+        id: String(p.ticket ?? ""),
+        direction: p.type === 0 ? "BUY" : "SELL",
+        entryPrice: Number(p.entry ?? 0),
+        riskPercent: typeof p.riskPercent === "number" ? p.riskPercent : Number.NaN,
+      }));
+
       const validation = validateOrderServerSide({
         symbol: "XAUUSD",
         direction: String(args.direction ?? ""),
@@ -968,9 +999,9 @@ async function executeAutonomousTool(
         takeProfit: Number(args.takeProfit ?? 0),
         targetRiskReward: Number(args.targetRiskReward ?? IMMUTABLE_TRADING_RULES.minRiskReward),
         riskPercent: Number(args.riskPercent),
-        todayLossPercent,
+        todayLossPercent: Number(authoritativeRisk.dailyLossPercent),
         signalId: String(args.signalId ?? ""),
-        openPositions,
+        openPositions: authoritativePositions,
       });
 
       if (!validation.passedAll) {
