@@ -61,7 +61,7 @@ def simulate_xau_preflight(snapshot):
     if levels_ok:
         risk_distance = price - sl if direction == "BUY" else sl - price
         reward_distance = tp - price if direction == "BUY" else price - tp
-        rr_ok = risk_distance > 0 and reward_distance / risk_distance >= 2
+        rr_ok = risk_distance > 0 and reward_distance / risk_distance >= 2 - 1e-9
     add("Kockázat/hozam", rr_ok, "Legalább 1:2 R:R szükséges.")
 
     risk_ok = risk_pct is not None and 0 < risk_pct <= 1
