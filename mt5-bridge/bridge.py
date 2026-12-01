@@ -10,7 +10,7 @@ LOGIN = os.environ.get("MT5_LOGIN", "").strip()
 PASSWORD = os.environ.get("MT5_PASSWORD", "").strip()
 SERVER = os.environ.get("MT5_SERVER", "").strip()
 TERMINAL_PATH = os.environ.get("MT5_TERMINAL_PATH", "").strip()
-app = FastAPI(title="TAMAS AI - MT5 Read-only Bridge", version="1.0.0")
+app = FastAPI(title="TAMAS AI - MT5 Guarded Execution Bridge", version="1.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
 def authorize(authorization: str | None) -> None:
@@ -228,6 +228,106 @@ def candles_m1(symbol: str, count: int = 120, authorization: str | None = Header
     finally:
         mt5.shutdown()
 
+
+def live_execution_enabled() -> bool:
+    return os.environ.get("MT5_LIVE_EXECUTION_ENABLED", "").lower() == "true" and os.environ.get("MT5_LIVE_EXECUTION_CONFIRMATION", "") == "I_ACCEPT_LIVE_TRADING_RISK"
+
+@app.post("/orders/open")
+def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = Header(default=None)):
+    authorize(authorization)
+    if not live_execution_enabled():
+        raise HTTPException(status_code=423, detail="LIVE végrehajtás zárolva: a Windows Bridge külön engedélye hiányzik.")
+    connect()
+    try:
+        account, terminal = mt5.account_info(), mt5.terminal_info()
+        symbol, direction = str(payload.get("symbol", "")).upper(), str(payload.get("direction", "")).upper()
+        sl, tp = float(payload.get("stopLoss", 0)), float(payload.get("takeProfit", 0))
+        risk_pct, signal = float(payload.get("riskPercent", 0)), str(payload.get("signalId", "")).strip()
+        if account is None or terminal is None or not terminal.connected or not account.trade_allowed or not terminal.trade_allowed:
+            raise HTTPException(status_code=423, detail="MT5 terminál/számla nem engedélyezi a kereskedést.")
+        if symbol != "XAUUSD" or direction not in ("BUY", "SELL") or not signal or len(signal) > 48:
+            raise HTTPException(status_code=400, detail="Csak XAUUSD BUY/SELL és érvényes signalId engedélyezett.")
+        if not (0 < risk_pct <= 5 and 0 < sl < float("inf") and 0 < tp < float("inf")):
+            raise HTTPException(status_code=400, detail="Érvénytelen SL/TP/kockázat; max. 5% engedélyezett.")
+        now = datetime.now().astimezone()
+        deals = mt5.history_deals_get(now.replace(hour=0, minute=0, second=0, microsecond=0), now)
+        if deals is None or account.balance <= 0:
+            raise HTTPException(status_code=503, detail="Napi előzmény vagy egyenleg nem ellenőrizhető.")
+        daily_net = sum(float(getattr(d, "profit", 0) or 0) + float(getattr(d, "commission", 0) or 0) + float(getattr(d, "swap", 0) or 0) + float(getattr(d, "fee", 0) or 0) for d in deals)
+        if max(0, -daily_net) / float(account.balance) * 100 >= 20:
+            raise HTTPException(status_code=423, detail="20%-os napi veszteséglimit elérve.")
+        positions = mt5.positions_get(symbol=symbol)
+        if positions is None:
+            raise HTTPException(status_code=503, detail="Nyitott pozíciók nem kérdezhetők le.")
+        if any(str(p.comment).endswith(signal[-20:]) for p in positions):
+            raise HTTPException(status_code=409, detail="Duplikált jelzés.")
+        info, tick = mt5.symbol_info(symbol), mt5.symbol_info_tick(symbol)
+        if info is None or tick is None or not mt5.symbol_select(symbol, True) or info.trade_mode == mt5.SYMBOL_TRADE_MODE_DISABLED:
+            raise HTTPException(status_code=503, detail="XAUUSD instrumentum nem kereskedhető.")
+        typ = mt5.ORDER_TYPE_BUY if direction == "BUY" else mt5.ORDER_TYPE_SELL
+        price = float(tick.ask if direction == "BUY" else tick.bid)
+        if (direction == "BUY" and not sl < price < tp) or (direction == "SELL" and not tp < price < sl):
+            raise HTTPException(status_code=400, detail="SL/TP rossz oldalon van a valós piaci árhoz képest.")
+        if abs(tp-price) / abs(price-sl) < 2:
+            raise HTTPException(status_code=400, detail="Minimum 1:2 R:R nem teljesül.")
+        per_lot = mt5.order_calc_profit(typ, symbol, 1.0, price, sl)
+        if per_lot is None or per_lot >= 0:
+            raise HTTPException(status_code=503, detail="SL-veszteség nem számítható.")
+        budget = float(account.balance) * risk_pct / 100
+        step = float(info.volume_step)
+        volume = min(float(info.volume_max), round((budget / abs(float(per_lot)) // step) * step, 8))
+        if volume < float(info.volume_min):
+            raise HTTPException(status_code=400, detail="Biztonságos lotméret kisebb a bróker minimumánál.")
+        new_loss = mt5.order_calc_profit(typ, symbol, volume, price, sl)
+        total_loss = 0.0
+        for p in positions:
+            if not p.sl:
+                raise HTTPException(status_code=423, detail="Meglévő pozíció SL nélkül; új nyitás tiltva.")
+            pt = mt5.ORDER_TYPE_BUY if p.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_SELL
+            loss = mt5.order_calc_profit(pt, p.symbol, p.volume, p.price_open, p.sl)
+            if loss is None:
+                raise HTTPException(status_code=503, detail="Meglévő pozíciók kockázata nem számítható.")
+            total_loss += max(0, -float(loss))
+        if new_loss is None or abs(float(new_loss)) > budget * 1.001 or (total_loss + abs(float(new_loss))) / float(account.balance) * 100 > 5:
+            raise HTTPException(status_code=423, detail="Az egyedi vagy összesített 5%-os kockázati korlát sérülne.")
+        req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": volume, "type": typ, "price": price, "sl": sl, "tp": tp, "deviation": 20, "magic": 261201, "comment": ("TAMAS:"+signal[-20:])[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": mt5.ORDER_FILLING_IOC}
+        check = mt5.order_check(req)
+        if check is None or int(check.retcode) != 0:
+            raise HTTPException(status_code=400, detail="MT5 order_check elutasította: " + str(serial(check)))
+        result = mt5.order_send(req)
+        if result is None or int(result.retcode) not in (int(mt5.TRADE_RETCODE_DONE), int(mt5.TRADE_RETCODE_PLACED)):
+            raise HTTPException(status_code=502, detail="MT5 nem igazolta a megbízást: " + str(serial(result)))
+        return {"executed": True, "mode": "LIVE", "ticket": int(result.order), "deal": int(result.deal), "volume": volume, "price": float(result.price or price), "riskAmount": abs(float(new_loss)), "riskPercent": abs(float(new_loss))/float(account.balance)*100, "retcode": int(result.retcode), "comment": str(result.comment)}
+    finally:
+        mt5.shutdown()
+
+@app.post("/orders/close")
+def close_order(payload: dict[str, Any] = Body(...), authorization: str | None = Header(default=None)):
+    authorize(authorization)
+    if not live_execution_enabled():
+        raise HTTPException(status_code=423, detail="LIVE végrehajtás zárolva: a Windows Bridge külön engedélye hiányzik.")
+    connect()
+    try:
+        ticket = int(str(payload.get("positionId", "")).strip())
+        positions = mt5.positions_get(ticket=ticket) if ticket > 0 else None
+        if not positions or str(positions[0].symbol).upper() != "XAUUSD":
+            raise HTTPException(status_code=404, detail="A megadott XAUUSD pozíció nem található.")
+        p = positions[0]
+        tick = mt5.symbol_info_tick(p.symbol)
+        if tick is None:
+            raise HTTPException(status_code=503, detail="Aktuális ár nem érhető el.")
+        is_buy = p.type == mt5.POSITION_TYPE_BUY
+        req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": p.symbol, "position": int(p.ticket), "volume": float(p.volume), "type": mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY, "price": float(tick.bid if is_buy else tick.ask), "deviation": 20, "magic": 261201, "comment": "TAMAS:close", "type_time": mt5.ORDER_TIME_GTC, "type_filling": mt5.ORDER_FILLING_IOC}
+        check = mt5.order_check(req)
+        if check is None or int(check.retcode) != 0:
+            raise HTTPException(status_code=400, detail="MT5 zárási ellenőrzés elutasította: " + str(serial(check)))
+        result = mt5.order_send(req)
+        if result is None or int(result.retcode) != int(mt5.TRADE_RETCODE_DONE):
+            raise HTTPException(status_code=502, detail="MT5 zárás nem igazolt: " + str(serial(result)))
+        return {"executed": True, "mode": "LIVE", "ticket": ticket, "deal": int(result.deal), "retcode": int(result.retcode)}
+    finally:
+        mt5.shutdown()
+
 @app.get("/")
 def root():
-    return {"service": "TAMAS AI MT5 Bridge", "mode": "READ_ONLY", "message": "Authenticated read-only bridge"}
+    return {"service": "TAMAS AI MT5 Bridge", "mode": "READ_ONLY", "liveExecutionImplemented": True, "liveExecutionEnabled": live_execution_enabled(), "message": "Authenticated bridge; live execution requires two explicit host-side opt-ins."}
