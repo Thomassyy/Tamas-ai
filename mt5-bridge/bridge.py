@@ -73,6 +73,7 @@ def health(authorization: str | None = Header(default=None)):
     try:
         info = mt5.terminal_info()
         return {"ok": bool(info and info.connected), "terminal_connected": bool(info and info.connected),
+                "liveExecutionEnabled": live_execution_enabled(),
                 "terminal": serial(info), "version": serial(mt5.version()),
                 "checked_at": datetime.now(timezone.utc).isoformat(), "mode": "READ_ONLY"}
     finally: mt5.shutdown()
