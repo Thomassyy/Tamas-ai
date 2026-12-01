@@ -189,6 +189,7 @@ def risk_state(authorization: str | None = Header(default=None)):
             position_rows.append({
                 "ticket": int(position.ticket), "symbol": symbol, "type": int(position.type),
                 "volume": volume, "entry": entry, "stopLoss": stop,
+                "magic": int(getattr(position, "magic", 0) or 0), "comment": str(getattr(position, "comment", "") or ""),
                 "riskAmount": risk_amount,
                 "riskPercent": (risk_amount / balance * 100.0) if risk_amount is not None else None,
             })
@@ -210,6 +211,30 @@ def risk_state(authorization: str | None = Header(default=None)):
             "positions": position_rows,
             "positionCount": len(position_rows),
             "checkedAt": datetime.now(timezone.utc).isoformat(),
+        }
+    finally:
+        mt5.shutdown()
+
+
+@app.get("/symbol-spec/{symbol}")
+def symbol_spec(symbol: str, authorization: str | None = Header(default=None)):
+    authorize(authorization)
+    if symbol.upper() != "XAUUSD":
+        raise HTTPException(status_code=400, detail="Only XAUUSD symbol specifications are supported.")
+    connect()
+    try:
+        if not mt5.symbol_select("XAUUSD", True):
+            raise HTTPException(status_code=503, detail="XAUUSD symbol could not be selected.")
+        info = mt5.symbol_info("XAUUSD")
+        if info is None:
+            raise HTTPException(status_code=503, detail="XAUUSD symbol specification unavailable.")
+        return {
+            "symbol": "XAUUSD", "mode": "READ_ONLY",
+            "tick_size": float(getattr(info, "trade_tick_size", 0.0) or info.point or 0.0),
+            "tick_value_loss": float(getattr(info, "trade_tick_value_loss", 0.0) or getattr(info, "trade_tick_value", 0.0) or 0.0),
+            "volume_min": float(info.volume_min), "volume_max": float(info.volume_max),
+            "volume_step": float(info.volume_step), "point": float(info.point or 0.0),
+            "digits": int(info.digits), "trade_stops_level": int(getattr(info, "trade_stops_level", 0) or 0),
         }
     finally:
         mt5.shutdown()
@@ -290,9 +315,19 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         positions = [p for p in all_positions if str(p.symbol).upper() == symbol]
         if any(str(p.comment).endswith(signal[-20:]) for p in positions):
             raise HTTPException(status_code=409, detail="Duplikált jelzés.")
+        now_utc = datetime.now(timezone.utc)
+        day_start_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+        todays_deals = mt5.history_deals_get(day_start_utc, now_utc)
+        if todays_deals is None:
+            raise HTTPException(status_code=503, detail="A napi MT5 ügyletelőzmény nem ellenőrizhető; duplikációvédelem leállt.")
+        if any(int(getattr(d, "magic", 0) or 0) == 261201 and str(getattr(d, "comment", "") or "").endswith(signal[-20:]) for d in todays_deals):
+            raise HTTPException(status_code=409, detail="Ez a TAMÁS AI jelzés már szerepel a mai MT5 előzményekben.")
         info, tick = mt5.symbol_info(symbol), mt5.symbol_info_tick(symbol)
-        if info is None or tick is None or not mt5.symbol_select(symbol, True) or info.trade_mode == mt5.SYMBOL_TRADE_MODE_DISABLED:
-            raise HTTPException(status_code=503, detail="XAUUSD instrumentum nem kereskedhető.")
+        if info is None or tick is None or not mt5.symbol_select(symbol, True) or info.trade_mode in (mt5.SYMBOL_TRADE_MODE_DISABLED, mt5.SYMBOL_TRADE_MODE_CLOSEONLY):
+            raise HTTPException(status_code=503, detail="XAUUSD instrumentum nem kereskedhető nyitásra.")
+        tick_time = int(getattr(tick, "time", 0) or 0)
+        if tick_time <= 0 or abs(datetime.now(timezone.utc).timestamp() - tick_time) > 30:
+            raise HTTPException(status_code=503, detail="Az XAUUSD piaci ár elavult; új pozíció tiltva.")
         if direction == "BUY" and info.trade_mode == mt5.SYMBOL_TRADE_MODE_SHORTONLY:
             raise HTTPException(status_code=423, detail="A bróker jelenleg nem enged BUY irányú XAUUSD ügyletet.")
         if direction == "SELL" and info.trade_mode == mt5.SYMBOL_TRADE_MODE_LONGONLY:
@@ -329,7 +364,7 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             raise HTTPException(status_code=400, detail="Biztonságos lotméret kisebb a bróker minimumánál.")
         new_loss = mt5.order_calc_profit(typ, symbol, volume, price, sl)
         total_loss = 0.0
-        for p in positions:
+        for p in all_positions:
             if not p.sl:
                 raise HTTPException(status_code=423, detail="Meglévő pozíció SL nélkül; új nyitás tiltva.")
             pt = mt5.ORDER_TYPE_BUY if p.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_SELL
@@ -339,6 +374,10 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             total_loss += max(0, -float(loss))
         if new_loss is None or abs(float(new_loss)) > budget * 1.001 or (total_loss + abs(float(new_loss))) / float(account.balance) * 100 > 5:
             raise HTTPException(status_code=423, detail="Az egyedi 1%-os vagy összesített 5%-os kockázati korlát sérülne.")
+        required_margin = mt5.order_calc_margin(typ, symbol, volume, price)
+        free_margin = float(getattr(account, "margin_free", 0.0) or 0.0)
+        if required_margin is None or not math.isfinite(float(required_margin)) or float(required_margin) <= 0 or free_margin <= 0 or float(required_margin) > free_margin * 0.8:
+            raise HTTPException(status_code=423, detail="A szükséges fedezet vagy a 20%-os szabad fedezeti tartalék nem biztosított.")
         req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": volume, "type": typ, "price": price, "sl": sl, "tp": tp, "deviation": 20, "magic": 261201, "comment": ("TAMAS:"+signal[-20:])[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": market_filling_mode(info)}
         check = mt5.order_check(req)
         if check is None or int(check.retcode) != 0:
@@ -361,6 +400,8 @@ def close_order(payload: dict[str, Any] = Body(...), authorization: str | None =
         positions = mt5.positions_get(ticket=ticket) if ticket > 0 else None
         if not positions or str(positions[0].symbol).upper() != "XAUUSD":
             raise HTTPException(status_code=404, detail="A megadott XAUUSD pozíció nem található.")
+        if int(getattr(positions[0], "magic", 0) or 0) != 261201 or not str(getattr(positions[0], "comment", "") or "").startswith("TAMAS:"):
+            raise HTTPException(status_code=403, detail="A TAMÁS AI csak a saját, általa nyitott XAUUSD pozícióit zárhatja.")
         p = positions[0]
         account, terminal = mt5.account_info(), mt5.terminal_info()
         if account is None or terminal is None or not terminal.connected or not account.trade_allowed or not terminal.trade_allowed:
