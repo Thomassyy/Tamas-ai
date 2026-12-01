@@ -191,6 +191,43 @@ def risk_state(authorization: str | None = Header(default=None)):
     finally:
         mt5.shutdown()
 
+
+@app.get("/candles/{symbol}/M1")
+def candles_m1(symbol: str, count: int = 120, authorization: str | None = Header(default=None)):
+    """Read-only M1 candles. Position 1 skips the still-forming candle."""
+    authorize(authorization)
+    if not 2 <= count <= 500:
+        raise HTTPException(status_code=400, detail="A gyertyák száma 2 és 500 közötti egész szám lehet.")
+    symbol = symbol.upper()
+    if symbol != "XAUUSD":
+        raise HTTPException(status_code=400, detail="Only XAUUSD M1 candles are supported.")
+    connect()
+    try:
+        if not mt5.symbol_select(symbol, True):
+            code, message = mt5.last_error()
+            raise HTTPException(status_code=503, detail=f"MT5 symbol_select failed: {code} {message}")
+        rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M1, 1, count)
+        if rates is None or len(rates) == 0:
+            code, message = mt5.last_error()
+            raise HTTPException(status_code=503, detail=f"MT5 M1 candles unavailable: {code} {message}")
+        rows = []
+        for rate in rates:
+            rows.append({
+                "time": int(rate["time"]),
+                "timeIso": datetime.fromtimestamp(int(rate["time"]), timezone.utc).isoformat(),
+                "open": float(rate["open"]),
+                "high": float(rate["high"]),
+                "low": float(rate["low"]),
+                "close": float(rate["close"]),
+                "tickVolume": int(rate["tick_volume"]),
+                "spread": int(rate["spread"]),
+                "realVolume": int(rate["real_volume"]),
+            })
+        return {"symbol": symbol, "timeframe": "M1", "count": len(rows),
+                "candles": rows, "closedCandlesOnly": True, "mode": "READ_ONLY"}
+    finally:
+        mt5.shutdown()
+
 @app.get("/")
 def root():
     return {"service": "TAMAS AI MT5 Bridge", "mode": "READ_ONLY", "message": "Authenticated read-only bridge"}
