@@ -6,6 +6,7 @@ on:
       - feature/persistent-memory-postgres
       - feature/postgres-memory-api
       - mt5-riskstate-render-integration
+      - autonomous-xauusd-engine
   workflow_dispatch:
 
 jobs:
