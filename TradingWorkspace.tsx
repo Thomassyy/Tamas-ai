@@ -1694,7 +1694,7 @@ export function TradingWorkspace({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Kockázat / pozíció (max 5%)
+                      Kockázat / pozíció (max 1%)
                     </label>
                     <input
                       type="number"
@@ -1909,7 +1909,7 @@ export function TradingWorkspace({
                 Vizsgált ügyletek: {backtestResult.originalTradesCount} · Szimulációban szereplő:{" "}
                 {backtestResult.simulatedTradesCount} · Dupla jelzés miatt blokkolt:{" "}
                 {backtestResult.blockedByDuplicateSignalCount} · Szűrővel/kockázattal kizárt:{" "}
-                {backtestResult.filteredOutCount} · Napi 20%-os védelem által blokkolt:{" "}
+                {backtestResult.filteredOutCount} · Napi 5%-os védelem által blokkolt:{" "}
                 {backtestResult.blockedByDailyLimitCount}
               </p>
             </div>
@@ -2074,7 +2074,7 @@ export function TradingWorkspace({
                           direction: prev.length % 2 === 0 ? "BUY" : "SELL",
                           entryPrice: 2660 + prev.length * 4,
                           stopLoss: prev.length % 2 === 0 ? 2654 + prev.length * 4 : 2666 + prev.length * 4,
-                          riskPercent: 1.5,
+                          riskPercent: 1,
                           signalId: `SIG_${prev.length + 1}`,
                         },
                       ])
