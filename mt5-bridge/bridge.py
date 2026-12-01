@@ -3,6 +3,7 @@ import math
 from datetime import datetime, timezone
 from typing import Any
 import MetaTrader5 as mt5
+from risk_guards import xau_position_limit_reached
 from fastapi import FastAPI, Header, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -310,6 +311,8 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         all_positions = mt5.positions_get()
         if all_positions is None or account.balance <= 0:
             raise HTTPException(status_code=503, detail="Nyitott pozíciók vagy egyenleg nem ellenőrizhető.")
+        if xau_position_limit_reached(all_positions, max_positions=1):
+            raise HTTPException(status_code=423, detail="Már van nyitott XAUUSD pozíció; az egypozíciós biztonsági korlát miatt új belépés tiltva.")
         daily = calculate_daily_risk(account, all_positions)
         if daily["dailyLossPercent"] >= 5:
             raise HTTPException(status_code=423, detail="5%-os napi veszteséglimit elérve (a lebegő eredménnyel együtt).")
