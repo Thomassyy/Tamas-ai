@@ -1862,7 +1862,7 @@ async function startServer() {
 
     res.json({
       symbol: IMMUTABLE_TRADING_RULES.symbol,
-      autoTradingEnabled: gate.liveSafetyGatePassed,
+      autoTradingEnabled: gate.liveSafetyGatePassed && (process.env.TAMAS_XAU_AUTOTRADE_ENABLED ?? "").trim().toLowerCase() === "true" && (process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH ?? "").trim().toLowerCase() !== "true",
       liveSafetyGatePassed: gate.liveSafetyGatePassed,
       bridgeUrlConfigured: gate.bridgeUrlConfigured,
       bridgeUrlValid: gate.bridgeUrlValid,
