@@ -651,7 +651,7 @@ export function TradingWorkspace({
           </div>
         </div>
 
-        {/* Daily 20% Loss Guardrail Strip */}
+        {/* Daily 5% Loss Guardrail Strip */}
         <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div
@@ -671,9 +671,9 @@ export function TradingWorkspace({
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                 {stats.dailyLimitReached
-                  ? "Figyelem: a napi 20%-os veszteséglimit elérve! Minden új pozíció zárolva."
+                  ? "Figyelem: a napi 5%-os veszteséglimit elérve! Minden új pozíció zárolva."
                   : readiness?.liveSafetyGatePassed && autonomousEnabled
-                  ? "Önálló AI mód aktív és a szerveroldali MT5 biztonsági kapu ellenőrzött — a TAMÁS AI külön jóváhagyás nélkül kezelhet pozíciókat az 5% / 20% korlátokon belül."
+                  ? "Önálló AI mód aktív és a szerveroldali MT5 biztonsági kapu ellenőrzött — a TAMÁS AI külön jóváhagyás nélkül kezelhet pozíciókat az 1% / 5% korlátokon belül."
                   : "Több különálló XAUUSD jelzés esetén több pozíció is nyitható a 5%-os együttes kereten belül. Éles MT5 kereskedés csak aktív önálló mód és szerveroldali MT5 Bridge esetén indul."}
               </p>
             </div>
@@ -1260,7 +1260,7 @@ export function TradingWorkspace({
                     },
                     {
                       label: "Stratégia tesztelése",
-                      text: "Futtass előzetes stratégia-tesztet (2.5% kockázat, min. 1.5 R:R, hibás belépések szűrésével) a naplóm adatai alapján.",
+                      text: "Futtass előzetes stratégia-tesztet (1% kockázat, min. 1:2 R:R, hibás belépések szűrésével) a naplóm adatai alapján.",
                     },
                   ].map((preset) => (
                     <button
