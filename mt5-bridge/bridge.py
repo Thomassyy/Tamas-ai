@@ -328,6 +328,18 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         tick_time = int(getattr(tick, "time", 0) or 0)
         if tick_time <= 0 or abs(datetime.now(timezone.utc).timestamp() - tick_time) > 30:
             raise HTTPException(status_code=503, detail="Az XAUUSD piaci ár elavult; új pozíció tiltva.")
+        bid, ask = float(tick.bid), float(tick.ask)
+        if not (math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask):
+            raise HTTPException(status_code=503, detail="Az XAUUSD vételi/eladási ár hibás.")
+        try:
+            max_spread = float(os.environ.get("MT5_MAX_XAUUSD_SPREAD", "0.80"))
+        except ValueError:
+            raise HTTPException(status_code=503, detail="Az MT5_MAX_XAUUSD_SPREAD beállítása hibás.")
+        if not math.isfinite(max_spread) or max_spread <= 0:
+            raise HTTPException(status_code=503, detail="Az MT5_MAX_XAUUSD_SPREAD értékének pozitív számnak kell lennie.")
+        current_spread = ask - bid
+        if current_spread > max_spread:
+            raise HTTPException(status_code=423, detail=f"Az XAUUSD spread ({current_spread:.3f}) meghaladja a {max_spread:.3f} korlátot.")
         if direction == "BUY" and info.trade_mode == mt5.SYMBOL_TRADE_MODE_SHORTONLY:
             raise HTTPException(status_code=423, detail="A bróker jelenleg nem enged BUY irányú XAUUSD ügyletet.")
         if direction == "SELL" and info.trade_mode == mt5.SYMBOL_TRADE_MODE_LONGONLY:
@@ -412,6 +424,11 @@ def close_order(payload: dict[str, Any] = Body(...), authorization: str | None =
         tick = mt5.symbol_info_tick(p.symbol)
         if tick is None:
             raise HTTPException(status_code=503, detail="Aktuális ár nem érhető el.")
+        tick_time = int(getattr(tick, "time", 0) or 0)
+        if tick_time <= 0 or abs(datetime.now(timezone.utc).timestamp() - tick_time) > 30:
+            raise HTTPException(status_code=503, detail="A záráshoz szükséges XAUUSD piaci ár elavult.")
+        if not all(math.isfinite(float(value)) and float(value) > 0 for value in (tick.bid, tick.ask)) or float(tick.bid) > float(tick.ask):
+            raise HTTPException(status_code=503, detail="A záráshoz kapott XAUUSD ár hibás.")
         is_buy = p.type == mt5.POSITION_TYPE_BUY
         req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": p.symbol, "position": int(p.ticket), "volume": float(p.volume), "type": mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY, "price": float(tick.bid if is_buy else tick.ask), "deviation": 20, "magic": 261201, "comment": "TAMAS:close", "type_time": mt5.ORDER_TIME_GTC, "type_filling": market_filling_mode(info)}
         check = mt5.order_check(req)
