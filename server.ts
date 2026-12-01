@@ -1863,6 +1863,10 @@ async function startServer() {
     let bridgeReachable = false;
     let bridgeLiveExecutionEnabled = false;
     let accountReal = false;
+    let accountMode = "UNKNOWN";
+    let accountTradeModeRaw: number | null = null;
+    let accountServer = "";
+    let accountCompany = "";
     let terminalConnected = false;
     let terminalTradeAllowed = false;
     if (gate.bridgeUrlValid && gate.safeBridgeUrl && gate.bridgeTokenConfigured && gate.bridgeToken) {
@@ -1877,12 +1881,18 @@ async function startServer() {
         if (response.ok) {
           const health = await response.json() as {
             ok?: boolean; liveExecutionEnabled?: boolean; terminal_connected?: boolean;
-            accountMode?: string; accountReal?: boolean;
+            accountMode?: string; accountTradeModeRaw?: number | null; accountReal?: boolean;
+            accountServer?: string; accountCompany?: string;
             terminal?: { connected?: boolean; trade_allowed?: boolean };
           };
           bridgeReachable = health.ok === true;
           bridgeLiveExecutionEnabled = health.liveExecutionEnabled === true;
-          accountReal = health.accountReal === true && health.accountMode === "REAL";
+          accountMode = typeof health.accountMode === "string" ? health.accountMode : "UNKNOWN";
+          accountTradeModeRaw = typeof health.accountTradeModeRaw === "number" && Number.isInteger(health.accountTradeModeRaw)
+            ? health.accountTradeModeRaw : null;
+          accountServer = typeof health.accountServer === "string" ? health.accountServer : "";
+          accountCompany = typeof health.accountCompany === "string" ? health.accountCompany : "";
+          accountReal = health.accountReal === true && accountMode === "REAL" && accountTradeModeRaw === 2;
           terminalConnected = health.terminal_connected === true || health.terminal?.connected === true;
           terminalTradeAllowed = health.terminal?.trade_allowed === true;
         }
@@ -1904,6 +1914,10 @@ async function startServer() {
       bridgeReachable,
       bridgeLiveExecutionEnabled,
       accountReal,
+      accountMode,
+      accountTradeModeRaw,
+      accountServer,
+      accountCompany,
       terminalConnected,
       terminalTradeAllowed,
       bridgeUrlConfigured: gate.bridgeUrlConfigured,
