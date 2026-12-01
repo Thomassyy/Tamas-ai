@@ -1864,7 +1864,7 @@ async function startServer() {
     let bridgeLiveExecutionEnabled = false;
     let terminalConnected = false;
     let terminalTradeAllowed = false;
-    if (gate.liveSafetyGatePassed && gate.safeBridgeUrl && gate.bridgeToken) {
+    if (gate.bridgeUrlValid && gate.safeBridgeUrl && gate.bridgeTokenConfigured && gate.bridgeToken) {
       try {
         const response = await fetch(gate.safeBridgeUrl + "/health", {
           headers: { Authorization: "Bearer " + gate.bridgeToken },
