@@ -1036,7 +1036,14 @@ export function TradingWorkspace({
                     <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                       Felismert visszatérő hibák a naplóban
                     </h3>
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-1.5">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">Önálló XAUUSD motor</p>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">Állapot: {readiness.autonomousEngineEnabled ? "engedélyezve szerveroldalon" : "kikapcsolva"} · Vészleállító: {readiness.emergencyStopActive ? "AKTÍV" : "nem aktív"}</p>
+                    {readiness.autonomousStrategy && <p className="text-xs text-slate-500 dark:text-slate-400">Stratégia: {readiness.autonomousStrategy}</p>}
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Külön ügyletenkénti jóváhagyás nincs a tervezett automata működésben; a biztonsági kapuk minden ciklusban kötelezőek.</p>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
                       {stats.recurringMistakes.slice(0, 5).map((m) => (
                         <div
                           key={m.tag}
@@ -1694,7 +1701,7 @@ export function TradingWorkspace({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Kockázat / pozíció (max 5%)
+                      Kockázat / pozíció (max 1%)
                     </label>
                     <input
                       type="number"
@@ -1909,7 +1916,7 @@ export function TradingWorkspace({
                 Vizsgált ügyletek: {backtestResult.originalTradesCount} · Szimulációban szereplő:{" "}
                 {backtestResult.simulatedTradesCount} · Dupla jelzés miatt blokkolt:{" "}
                 {backtestResult.blockedByDuplicateSignalCount} · Szűrővel/kockázattal kizárt:{" "}
-                {backtestResult.filteredOutCount} · Napi 20%-os védelem által blokkolt:{" "}
+                {backtestResult.filteredOutCount} · Napi 5%-os védelem által blokkolt:{" "}
                 {backtestResult.blockedByDailyLimitCount}
               </p>
             </div>
@@ -1928,7 +1935,7 @@ export function TradingWorkspace({
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     {readiness?.liveSafetyGatePassed
-                      ? "Valós MT5 Bridge kapcsolat kész. Önálló módban külön jóváhagyás nélkül nyithat/zárhat a 5%/20% védelem alatt."
+                      ? "A szerveroldali LIVE kapu teljesült. Az automata csak akkor indul, ha a külön XAUUSD motor engedélyezett, a Windows Bridge is fel van oldva, és az MT5 kereskedést enged."
                       : "Nincs max. pozíciószám-korlát, a valódi MT5 végrehajtás a szerveroldali Bridge + Token + Ready beállításáig biztonsági blokkolás alatt áll."}
                   </p>
                 </div>
@@ -2074,7 +2081,7 @@ export function TradingWorkspace({
                           direction: prev.length % 2 === 0 ? "BUY" : "SELL",
                           entryPrice: 2660 + prev.length * 4,
                           stopLoss: prev.length % 2 === 0 ? 2654 + prev.length * 4 : 2666 + prev.length * 4,
-                          riskPercent: 1.5,
+                          riskPercent: 1,
                           signalId: `SIG_${prev.length + 1}`,
                         },
                       ])
