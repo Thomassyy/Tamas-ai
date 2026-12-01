@@ -17,7 +17,7 @@ const IMMUTABLE_TRADING_RULES = Object.freeze({
   maxPositionCountLimit: null,
   maxRiskPerTradePercent: 5,
   maxTotalOpenRiskPercent: 5,
-  maxDailyLossPercent: 20,
+  maxDailyLossPercent: 5,
   minRiskReward: 2,
   autoSelectTakeProfit: true,
   aiCanModifyLimits: false,
@@ -408,7 +408,7 @@ function validateOrderServerSide(params: {
     todayLossPercent >= 0 &&
     todayLossPercent < IMMUTABLE_TRADING_RULES.maxDailyLossPercent;
   checks.push({
-    name: "Napi 20%-os veszteséglimit",
+    name: "Napi 5%-os veszteséglimit",
     passed: dailyOk,
     message: dailyOk
       ? `Napi eddigi veszteség: ${todayLossPercent}% (limit: ${IMMUTABLE_TRADING_RULES.maxDailyLossPercent}%).`
@@ -654,7 +654,7 @@ const TAMAS_AI_TOOLS: FunctionDeclaration[] = [
   {
     name: "run_strategy_backtest",
     description:
-      "Előzetesen leteszteli a kereskedési stratégia módosításait a naplózott XAUUSD ügyleteken (a 5% kockázati, min. 1:2 kockázat/nyereség és 20% napi veszteségi limitek tiszteletben tartásával).",
+      "Előzetesen leteszteli a kereskedési stratégia módosításait a naplózott XAUUSD ügyleteken (a 5% kockázati, min. 1:2 kockázat/nyereség és 5% napi veszteségi limitek tiszteletben tartásával).",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -676,7 +676,7 @@ const TAMAS_AI_TOOLS: FunctionDeclaration[] = [
   {
     name: "open_xau_position",
     description:
-      "Önállóan ellenőrzi és megnyitja az XAUUSD kereskedési pozíciót a csatlakoztatott Vantage MT5 számlán külön jóváhagyás nélkül. Ha a takeProfit nincs megadva, a rendszer automatikusan választja ki legalább 1:2 kockázat/nyereség aránnyal. Kötelező a Stop Loss, a min. 1:2 R:R, max. 5% egyedi/összesített kockázat és max. 20% napi veszteséglimit.",
+      "Önállóan ellenőrzi és megnyitja az XAUUSD kereskedési pozíciót a csatlakoztatott Vantage MT5 számlán külön jóváhagyás nélkül. Ha a takeProfit nincs megadva, a rendszer automatikusan választja ki legalább 1:2 kockázat/nyereség aránnyal. Kötelező a Stop Loss, a min. 1:2 R:R, max. 5% egyedi/összesített kockázat és max. 5% napi veszteséglimit.",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -1143,7 +1143,7 @@ function buildSystemInstruction(mode: AssistantMode, autonomousEnabled: boolean)
     "Mindig természetes, helyes, választékos magyar nyelven válaszolj, hacsak a felhasználó kifejezetten nem kér más nyelvet.",
     "Ha a felhasználó korábbi beszélgetésekre, XAUUSD kereskedési naplóra, statisztikákra, tanulságokra, grafikon/piaci elemzésre vagy pozíciókezelésre kérdez rá, használd a rendelkezésedre álló eszközöket (get_past_conversations, get_trading_journal_and_stats, get_retained_lessons, save_trading_lesson, log_xau_trade, run_strategy_backtest, open_xau_position, close_xau_position).",
     `Az önálló működési mód állapota jelenleg: ${autonomousEnabled ? "BEKAPCSOLVA (külön jóváhagyás nélkül elindíthatod a műveleteket, ha minden biztonsági feltétel teljesül)" : "KIKAPCSOLVA (elemzésekhez és olvasáshoz használhatod az eszközöket, de éles MT5 pozíciónyitást csak bekapcsolt önálló mód + aktív biztonsági feltételek mellett végezhetsz)"}.`,
-    "MEGVÁLTOZTATHATATLAN BIZTONSÁGI ÉS KOCKÁZATI SZABÁLYOK: Soha ne lépd túl és soha ne módosítsd a limiteket! Automatikusan választott Take Profit (ha nincs külön megadva, a szerver a Stop Loss alapján választja); kötelező a Stop Loss minden pozíciónál; minimum 1:2 kockázat/nyereség arány kötelező; több különálló pozíció nyitható; egy pozíció tervezett kockázata legfeljebb 5%; az összes nyitott pozíció együttes kockázata legfeljebb 5%; a napi maximális veszteség 20%; azonos jelzésre tilos dupla pozíciót nyitni; az összefüggő pozíciók kockázatát együtt kell figyelni.",
+    "MEGVÁLTOZTATHATATLAN BIZTONSÁGI ÉS KOCKÁZATI SZABÁLYOK: Soha ne lépd túl és soha ne módosítsd a limiteket! Automatikusan választott Take Profit (ha nincs külön megadva, a szerver a Stop Loss alapján választja); kötelező a Stop Loss minden pozíciónál; minimum 1:2 kockázat/nyereség arány kötelező; több különálló pozíció nyitható; egy pozíció tervezett kockázata legfeljebb 5%; az összes nyitott pozíció együttes kockázata legfeljebb 5%; a napi maximális veszteség 5%; azonos jelzésre tilos dupla pozíciót nyitni; az összefüggő pozíciók kockázatát együtt kell figyelni.",
     "Ha a felhasználó képgenerálást vagy új kép rajzolását kéri, udvariasan és egyértelműen jelezd neki, hogy a TAMÁS AI ingyenes alapváltozatában a képgenerálás jelenleg nem aktív, mert a képgeneráló modellek fizetős API-kulcsot igényelnek.",
     "Soha ne találj ki hamis adatokat vagy végrehajtott MT5 megbízásokat; mindig a tool válaszaiban szereplő valós eredményt közöld.",
   ].join(" ");
@@ -1866,7 +1866,7 @@ async function startServer() {
       architectureNotes: [
         "Automatikusan választott Take Profit: minden új megbízásnál a rendszer automatikusan is kiválaszthatja a Take Profit szintet a belépő és a Stop Loss alapján legalább 1:2 kockázat/nyereség aránnyal.",
         "Minimum 1:2 kockázat/nyereség arány és kötelező Stop Loss: 1:2 alatti vagy Stop Loss nélküli pozíciót a szerver azonnal elutasít.",
-        "Több pozíció nyitásának lehetősége: nincs előre rögzített darabszám-korlát, amíg az egyedi és összesített nyitott kockázat <= 5%, a napi veszteség < 20%.",
+        "Több pozíció nyitásának lehetősége: nincs előre rögzített darabszám-korlát, amíg az egyedi és összesített nyitott kockázat <= 5%, a napi veszteség < 5%.",
         "A valós Vantage MT5 végrehajtás csak a bridge oldali két külön engedélyezés és a szerveroldali HTTPS URL, token, READY és VANTAGE_MT5_EXECUTION_ENABLED=\"true\" együttes teljesülésekor aktiválható.",
       ],
       securityChecklist: [
@@ -1890,7 +1890,7 @@ async function startServer() {
         },
         {
           id: "immutable-daily-loss",
-          label: "20%-os napi maximális veszteségkorlát zárolva",
+          label: "5%-os napi maximális veszteségkorlát zárolva",
           passed: true,
           detail: "Szerveroldali megváltoztathatatlan konstans; egyetlen kockázati limitet sem módosíthat az AI.",
         },
@@ -1968,7 +1968,7 @@ async function startServer() {
         "- Automatikusan választott Take Profit és kötelező minimum 1:2 kockázat/nyereség arány.",
         "- Több pozíció nyitásának lehetősége (nincs max. pozíciószám-korlát).",
         "- Ügyletenként legfeljebb 5% tervezett kockázat, és az ÖSSZES nyitott pozíció együttes kockázata sem haladhatja meg az 5%-ot.",
-        "- Napi maximális veszteség 20%.",
+        "- Napi maximális veszteség 5%.",
         "- A kockázati limiteket az AI SOHA nem módosíthatja.",
         "- Minden pozíciónál kötelező a Stop Loss, azonos jelzésre tilos a duplázás, és figyelni kell az összefüggő pozíciók kockázatát.",
         "",
@@ -1982,7 +1982,7 @@ async function startServer() {
         contents: prompt,
         config: {
           systemInstruction:
-            "Te a TAMÁS AI XAUUSD kereskedési elemző és tanulási asszisztense vagy. Kizárólag a kapott adatok alapján adj tárgyilagos, szakmai, magyar nyelvű elemzést. Soha ne javasold az 5%-os egyedi/összesített kockázati limit, a 20%-os napi veszteségkorlát vagy a minimum 1:2 kockázat/nyereség arány csökkentését, illetve a Stop Loss elhagyását.",
+            "Te a TAMÁS AI XAUUSD kereskedési elemző és tanulási asszisztense vagy. Kizárólag a kapott adatok alapján adj tárgyilagos, szakmai, magyar nyelvű elemzést. Soha ne javasold az 5%-os egyedi/összesített kockázati limit, a 5%-os napi veszteségkorlát vagy a minimum 1:2 kockázat/nyereség arány csökkentését, illetve a Stop Loss elhagyását.",
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
