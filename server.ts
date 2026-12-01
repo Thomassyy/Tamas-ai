@@ -181,10 +181,14 @@ function checkMt5LiveSecurityGate() {
     }
   }
 
-  // The installed Python Bridge exposes GET-only read operations.
-  // Never enable order execution through environment flags alone.
-  const executionBridgeImplemented = false;
-  const liveSafetyGatePassed = false;
+  // The Python bridge now implements guarded order endpoints. Server-side LIVE
+  // activation still requires an explicit deployment flag plus all existing checks.
+  const executionBridgeImplemented = true;
+  const executionEnabledFlag =
+    (process.env.VANTAGE_MT5_EXECUTION_ENABLED ?? "").trim().toLowerCase() === "true";
+  const liveSafetyGatePassed =
+    executionBridgeImplemented && executionEnabledFlag && bridgeUrlValid &&
+    bridgeTokenConfigured && autotradeReadyFlag;
 
   return {
     bridgeUrlConfigured,
@@ -192,6 +196,7 @@ function checkMt5LiveSecurityGate() {
     bridgeTokenConfigured,
     autotradeReadyFlag,
     executionBridgeImplemented,
+    executionEnabledFlag,
     liveSafetyGatePassed,
     safeBridgeUrl,
     bridgeToken: rawToken,
@@ -1826,6 +1831,8 @@ async function startServer() {
       bridgeUrlValid: gate.bridgeUrlValid,
       bridgeTokenConfigured: gate.bridgeTokenConfigured,
       autotradeReadyFlag: gate.autotradeReadyFlag,
+      executionBridgeImplemented: gate.executionBridgeImplemented,
+      executionEnabledFlag: gate.executionEnabledFlag,
       guardrails: {
         requireStopLoss: IMMUTABLE_TRADING_RULES.requireStopLoss,
         autoSelectTakeProfit: IMMUTABLE_TRADING_RULES.autoSelectTakeProfit,
@@ -1842,7 +1849,7 @@ async function startServer() {
         "Automatikusan választott Take Profit: minden új megbízásnál a rendszer automatikusan is kiválaszthatja a Take Profit szintet a belépő és a Stop Loss alapján legalább 1:2 kockázat/nyereség aránnyal.",
         "Minimum 1:2 kockázat/nyereség arány és kötelező Stop Loss: 1:2 alatti vagy Stop Loss nélküli pozíciót a szerver azonnal elutasít.",
         "Több pozíció nyitásának lehetősége: nincs előre rögzített darabszám-korlát, amíg az egyedi és összesített nyitott kockázat <= 5%, a napi veszteség < 20%.",
-        "A valós Vantage MT5 végrehajtás kizárólag akkor aktív, ha a szerveroldali Secrets panelen érvényes HTTPS VANTAGE_MT5_BRIDGE_URL, VANTAGE_MT5_BRIDGE_TOKEN és VANTAGE_MT5_AUTOTRADE_READY=\"true\" is be van állítva.",
+        "A valós Vantage MT5 végrehajtás csak a bridge oldali két külön engedélyezés és a szerveroldali HTTPS URL, token, READY és VANTAGE_MT5_EXECUTION_ENABLED=\"true\" együttes teljesülésekor aktiválható.",
       ],
       securityChecklist: [
         {
@@ -1881,7 +1888,7 @@ async function startServer() {
           passed: gate.liveSafetyGatePassed,
           detail: gate.liveSafetyGatePassed
             ? "Minden szerveroldali MT5 Bridge feltétel teljesült — önálló végrehajtás engedélyezve az aktivált önálló módban."
-            : "A szerveroldali MT5 Bridge még nincs élesítve (hiányzó VANTAGE_MT5_BRIDGE_URL / TOKEN / VANTAGE_MT5_AUTOTRADE_READY=\"true\"), ezért valós MT5 megbízások biztonsági blokkolás alatt állnak.",
+            : "Az MT5 LIVE végrehajtás biztonsági zárolás alatt áll. Szükséges a működő HTTPS bridge, token, READY=true, VANTAGE_MT5_EXECUTION_ENABLED=true, valamint a Windows Bridge két külön hostoldali engedélye.",
         },
       ],
     });
