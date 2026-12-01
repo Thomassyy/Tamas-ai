@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 import MetaTrader5 as mt5
 from risk_guards import xau_position_limit_reached
+from account_policy import account_mode_name, is_real_account_mode
 from fastapi import FastAPI, Header, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -73,7 +74,12 @@ def health(authorization: str | None = Header(default=None)):
     authorize(authorization); connect()
     try:
         info = mt5.terminal_info()
-        return {"ok": bool(info and info.connected), "terminal_connected": bool(info and info.connected),
+        account = mt5.account_info()
+        account_mode = account_mode_name(getattr(account, "trade_mode", None)) if account is not None else "UNKNOWN"
+        return {"ok": bool(info and info.connected and account is not None),
+                "terminal_connected": bool(info and info.connected),
+                "accountMode": account_mode,
+                "accountReal": account_mode == "REAL",
                 "liveExecutionEnabled": live_execution_enabled(),
                 "terminal": serial(info), "version": serial(mt5.version()),
                 "checked_at": datetime.now(timezone.utc).isoformat(), "mode": "READ_ONLY"}
@@ -87,7 +93,9 @@ def account(authorization: str | None = Header(default=None)):
         if info is None:
             code, message = mt5.last_error()
             raise HTTPException(status_code=503, detail=f"account_info failed: {code} {message}")
-        return {"account": serial(info), "mode": "READ_ONLY"}
+        return {"account": serial(info), "accountMode": account_mode_name(getattr(info, "trade_mode", None)),
+                "accountReal": is_real_account_mode(getattr(info, "trade_mode", None)),
+                "mode": "READ_ONLY"}
     finally: mt5.shutdown()
 
 @app.get("/positions")
@@ -304,6 +312,8 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         risk_pct, signal = float(payload.get("riskPercent", 0)), str(payload.get("signalId", "")).strip()
         if account is None or terminal is None or not terminal.connected or not account.trade_allowed or not terminal.trade_allowed:
             raise HTTPException(status_code=423, detail="MT5 terminál/számla nem engedélyezi a kereskedést.")
+        if not is_real_account_mode(getattr(account, "trade_mode", None)):
+            raise HTTPException(status_code=423, detail="LIVE megbízás csak egyértelműen REAL típusú MT5 számlán engedélyezett.")
         if symbol != "XAUUSD" or direction not in ("BUY", "SELL") or not signal or len(signal) > 48:
             raise HTTPException(status_code=400, detail="Csak XAUUSD BUY/SELL és érvényes signalId engedélyezett.")
         if not (0 < risk_pct <= 1 and 0 < sl < float("inf") and 0 < tp < float("inf")):
@@ -422,6 +432,8 @@ def close_order(payload: dict[str, Any] = Body(...), authorization: str | None =
         account, terminal = mt5.account_info(), mt5.terminal_info()
         if account is None or terminal is None or not terminal.connected or not account.trade_allowed or not terminal.trade_allowed:
             raise HTTPException(status_code=423, detail="MT5 terminál/számla nem engedélyezi a kereskedést.")
+        if not is_real_account_mode(getattr(account, "trade_mode", None)):
+            raise HTTPException(status_code=423, detail="LIVE pozíciózárás csak egyértelműen REAL típusú MT5 számlán engedélyezett.")
         info = mt5.symbol_info(p.symbol)
         if info is None:
             raise HTTPException(status_code=503, detail="Az XAUUSD bróker-specifikációja nem érhető el.")
