@@ -75,11 +75,15 @@ def health(authorization: str | None = Header(default=None)):
     try:
         info = mt5.terminal_info()
         account = mt5.account_info()
-        account_mode = account_mode_name(getattr(account, "trade_mode", None)) if account is not None else "UNKNOWN"
+        account_trade_mode_raw = getattr(account, "trade_mode", None) if account is not None else None
+        account_mode = account_mode_name(account_trade_mode_raw)
         return {"ok": bool(info and info.connected and account is not None),
                 "terminal_connected": bool(info and info.connected),
                 "accountMode": account_mode,
-                "accountReal": account_mode == "REAL",
+                "accountTradeModeRaw": int(account_trade_mode_raw) if account_trade_mode_raw is not None else None,
+                "accountReal": is_real_account_mode(account_trade_mode_raw),
+                "accountServer": str(getattr(account, "server", "") or "") if account is not None else "",
+                "accountCompany": str(getattr(account, "company", "") or "") if account is not None else "",
                 "liveExecutionEnabled": live_execution_enabled(),
                 "terminal": serial(info), "version": serial(mt5.version()),
                 "checked_at": datetime.now(timezone.utc).isoformat(), "mode": "READ_ONLY"}
