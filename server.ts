@@ -1857,21 +1857,59 @@ async function startServer() {
     });
   });
 
-  app.get("/api/trading/readiness", (_req: Request, res: Response) => {
+  app.get("/api/trading/readiness", async (_req: Request, res: Response) => {
     const gate = checkMt5LiveSecurityGate();
+    let bridgeHealthChecked = false;
+    let bridgeReachable = false;
+    let bridgeLiveExecutionEnabled = false;
+    let terminalConnected = false;
+    let terminalTradeAllowed = false;
+    if (gate.liveSafetyGatePassed && gate.safeBridgeUrl && gate.bridgeToken) {
+      try {
+        const response = await fetch(gate.safeBridgeUrl + "/health", {
+          headers: { Authorization: "Bearer " + gate.bridgeToken },
+          signal: AbortSignal.timeout(6000),
+          redirect: "error",
+          cache: "no-store",
+        });
+        bridgeHealthChecked = true;
+        if (response.ok) {
+          const health = await response.json() as {
+            ok?: boolean; liveExecutionEnabled?: boolean; terminal_connected?: boolean;
+            terminal?: { connected?: boolean; trade_allowed?: boolean };
+          };
+          bridgeReachable = health.ok === true;
+          bridgeLiveExecutionEnabled = health.liveExecutionEnabled === true;
+          terminalConnected = health.terminal_connected === true || health.terminal?.connected === true;
+          terminalTradeAllowed = health.terminal?.trade_allowed === true;
+        }
+      } catch {
+        bridgeHealthChecked = true;
+      }
+    }
+    const liveExecutionReady = gate.liveSafetyGatePassed && bridgeReachable &&
+      bridgeLiveExecutionEnabled && terminalConnected && terminalTradeAllowed;
+    const autonomousEngineEnabled = (process.env.TAMAS_XAU_AUTOTRADE_ENABLED ?? "").trim().toLowerCase() === "true";
+    const emergencyStopActive = (process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH ?? "").trim().toLowerCase() === "true";
 
     res.json({
       symbol: IMMUTABLE_TRADING_RULES.symbol,
-      autoTradingEnabled: gate.liveSafetyGatePassed && (process.env.TAMAS_XAU_AUTOTRADE_ENABLED ?? "").trim().toLowerCase() === "true" && (process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH ?? "").trim().toLowerCase() !== "true",
+      autoTradingEnabled: liveExecutionReady && autonomousEngineEnabled && !emergencyStopActive,
       liveSafetyGatePassed: gate.liveSafetyGatePassed,
+      liveExecutionReady,
+      bridgeHealthChecked,
+      bridgeReachable,
+      bridgeLiveExecutionEnabled,
+      terminalConnected,
+      terminalTradeAllowed,
       bridgeUrlConfigured: gate.bridgeUrlConfigured,
       bridgeUrlValid: gate.bridgeUrlValid,
       bridgeTokenConfigured: gate.bridgeTokenConfigured,
       autotradeReadyFlag: gate.autotradeReadyFlag,
       executionBridgeImplemented: gate.executionBridgeImplemented,
       executionEnabledFlag: gate.executionEnabledFlag,
-      autonomousEngineEnabled: (process.env.TAMAS_XAU_AUTOTRADE_ENABLED ?? "").trim().toLowerCase() === "true",
-      emergencyStopActive: (process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH ?? "").trim().toLowerCase() === "true",
+      autonomousEngineEnabled,
+      emergencyStopActive,
       autonomousStrategy: "XAUUSD M1 EMA20/EMA50 + RSI14 + ATR14 (kísérleti, nem garantált)",
       guardrails: {
         requireStopLoss: IMMUTABLE_TRADING_RULES.requireStopLoss,
@@ -1925,10 +1963,10 @@ async function startServer() {
         {
           id: "bridge-env",
           label: "Valódi Vantage MT5 Bridge HTTPS + Token + Ready ellenőrzés",
-          passed: gate.liveSafetyGatePassed,
-          detail: gate.liveSafetyGatePassed
-            ? "Minden szerveroldali MT5 Bridge feltétel teljesült — önálló végrehajtás engedélyezve az aktivált önálló módban."
-            : "Az MT5 LIVE végrehajtás biztonsági zárolás alatt áll. Szükséges a működő HTTPS bridge, token, READY=true, VANTAGE_MT5_EXECUTION_ENABLED=true, valamint a Windows Bridge két külön hostoldali engedélye.",
+          passed: liveExecutionReady,
+          detail: liveExecutionReady
+            ? "A HTTPS Bridge, a Windows LIVE engedélyek és az MT5 terminál kereskedési jogosultsága is ellenőrizve."
+            : "A LIVE végrehajtás zárolva: szükséges a szerveroldali kapu, elérhető Bridge, mindkét Windows LIVE engedély és az MT5 terminál kereskedési jogosultsága.",
         },
       ],
     });
