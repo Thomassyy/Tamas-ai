@@ -1,7 +1,6 @@
 import os
 import math
 from datetime import datetime, timezone, timedelta
-from zoneinfo import ZoneInfo
 from typing import Any
 import MetaTrader5 as mt5
 from risk_guards import xau_position_limit_reached
@@ -33,8 +32,17 @@ def connect() -> None:
 
 def mt5_server_utc_offset(at_utc: datetime | None = None) -> timedelta:
     """Vantage MT5 server uses GMT+2 in US winter and GMT+3 during US DST."""
-    reference = (at_utc or datetime.now(timezone.utc)).astimezone(ZoneInfo("America/New_York"))
-    return timedelta(hours=3 if reference.dst() else 2)
+    reference = at_utc or datetime.now(timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+    year = reference.astimezone(timezone.utc).year
+    march_first = datetime(year, 3, 1, tzinfo=timezone.utc)
+    november_first = datetime(year, 11, 1, tzinfo=timezone.utc)
+    second_sunday_march = 1 + ((6 - march_first.weekday()) % 7) + 7
+    first_sunday_november = 1 + ((6 - november_first.weekday()) % 7)
+    dst_start = datetime(year, 3, second_sunday_march, 7, tzinfo=timezone.utc)
+    dst_end = datetime(year, 11, first_sunday_november, 6, tzinfo=timezone.utc)
+    return timedelta(hours=3 if dst_start <= reference.astimezone(timezone.utc) < dst_end else 2)
 
 def mt5_server_epoch_to_utc(epoch_seconds: float) -> datetime:
     """Convert Vantage's server-clock epoch representation to a true UTC instant."""
