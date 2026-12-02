@@ -577,16 +577,20 @@ async function fetchXauMarketSnapshot(): Promise<Record<string, unknown>> {
     throw new Error("Az MT5 Bridge URL vagy token nincs beállítva.");
   }
   const headers = { Authorization: `Bearer ${(process.env.VANTAGE_MT5_BRIDGE_TOKEN ?? "").trim()}` };
-  const [tickResponse, candlesResponse] = await Promise.all([
+  const [tickResponse, candlesResponse, specResponse] = await Promise.all([
     fetch(`${gate.safeBridgeUrl}/tick/XAUUSD`, {
       headers, signal: AbortSignal.timeout(10000), redirect: "error", cache: "no-store",
     }),
     fetch(`${gate.safeBridgeUrl}/candles/XAUUSD/M1?count=120`, {
       headers, signal: AbortSignal.timeout(10000), redirect: "error", cache: "no-store",
     }),
+    fetch(`${gate.safeBridgeUrl}/symbol-spec/XAUUSD`, {
+      headers, signal: AbortSignal.timeout(10000), redirect: "error", cache: "no-store",
+    }),
   ]);
   if (!tickResponse.ok) throw new Error(`MT5 XAUUSD tick HTTP ${tickResponse.status}`);
   if (!candlesResponse.ok) throw new Error(`MT5 XAUUSD M1 gyertyák HTTP ${candlesResponse.status}`);
+  if (!specResponse.ok) throw new Error(`MT5 XAUUSD instrumentumadat HTTP ${specResponse.status}`);
   const tickPayload = await tickResponse.json() as {
     mode?: string;
     tickTime?: string | null;
@@ -599,9 +603,34 @@ async function fetchXauMarketSnapshot(): Promise<Record<string, unknown>> {
       time?: number; timeIso?: string; open?: number; high?: number; low?: number; close?: number;
     }[];
   };
+  const specPayload = await specResponse.json() as {
+    symbol?: string; mode?: string; tick_size?: number; tick_value_loss?: number;
+    volume_min?: number; volume_max?: number; volume_step?: number;
+    point?: number; digits?: number; trade_stops_level?: number;
+  };
   if (tickPayload.mode !== "READ_ONLY" || candlePayload.mode !== "READ_ONLY" ||
+      specPayload.mode !== "READ_ONLY" || specPayload.symbol !== "XAUUSD" ||
       candlePayload.closedCandlesOnly !== true || !Array.isArray(candlePayload.candles)) {
     throw new Error("Az MT5 adatfolyam nem igazolt READ_ONLY, lezárt gyertyás adat.");
+  }
+  const instrumentSpec = {
+    tickSize: Number(specPayload.tick_size),
+    tickValueLoss: Number(specPayload.tick_value_loss),
+    volumeMin: Number(specPayload.volume_min),
+    volumeMax: Number(specPayload.volume_max),
+    volumeStep: Number(specPayload.volume_step),
+    point: Number(specPayload.point),
+    digits: Number(specPayload.digits),
+    tradeStopsLevel: Number(specPayload.trade_stops_level),
+  };
+  if (![instrumentSpec.tickSize, instrumentSpec.tickValueLoss, instrumentSpec.volumeMin,
+        instrumentSpec.volumeMax, instrumentSpec.volumeStep, instrumentSpec.point,
+        instrumentSpec.digits, instrumentSpec.tradeStopsLevel].every(Number.isFinite) ||
+      instrumentSpec.tickSize <= 0 || instrumentSpec.tickValueLoss <= 0 ||
+      instrumentSpec.volumeMin <= 0 || instrumentSpec.volumeMax < instrumentSpec.volumeMin ||
+      instrumentSpec.volumeStep <= 0 || instrumentSpec.point <= 0 ||
+      instrumentSpec.digits < 0 || instrumentSpec.tradeStopsLevel < 0) {
+    throw new Error("Az MT5 XAUUSD instrumentumparaméterei hiányosak vagy érvénytelenek.");
   }
   const bid = Number(tickPayload.tick?.bid);
   const ask = Number(tickPayload.tick?.ask);
@@ -668,6 +697,7 @@ async function fetchXauMarketSnapshot(): Promise<Record<string, unknown>> {
     tickTime: tickTimeIso,
     tickAgeSeconds: Number(tickAgeSeconds.toFixed(3)),
     bid, ask, spread: Number((ask - bid).toFixed(3)),
+    instrumentSpec,
     indicators: {
       rsi14: Number(rsi.toFixed(2)),
       ema20: Number(ema(closes, 20).toFixed(2)),
