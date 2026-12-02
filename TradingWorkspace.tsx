@@ -1187,8 +1187,9 @@ export function TradingWorkspace({
 
         {/* TAB: AUTONOMOUS AI AGENT */}
         {subTab === "autonomous" && (
-          <XauPaperTradingPanel />
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <>
+            <XauPaperTradingPanel />
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-7 space-y-5">
               {/* Autonomous mode control & MT5 security gate */}
               <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
@@ -1442,7 +1443,8 @@ export function TradingWorkspace({
                 </div>
               )}
             </div>
-          </div>
+            </div>
+          </>
         )}
 
         {/* TAB 2: AI ANALYSIS & RETAINED LEARNING */}
