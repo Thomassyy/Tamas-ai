@@ -380,7 +380,7 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         if all_positions is None or not math.isfinite(float(account.balance)) or float(account.balance) <= 0:
             raise HTTPException(status_code=503, detail="Nyitott pozíciók vagy egyenleg nem ellenőrizhető.")
         if xau_position_limit_reached(all_positions, max_positions=5):
-            raise HTTPException(status_code=423, detail="Már van nyitott XAUUSD pozíció; az egypozíciós biztonsági korlát miatt új belépés tiltva.")
+            raise HTTPException(status_code=423, detail="Elérte az 5 nyitott XAUUSD pozícióra beállított biztonsági korlátot.")
         daily = calculate_daily_risk(account, all_positions)
         if daily["dailyLossPercent"] >= 5:
             raise HTTPException(status_code=423, detail="5%-os napi veszteséglimit elérve (a lebegő eredménnyel együtt).")
