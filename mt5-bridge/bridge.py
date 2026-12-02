@@ -384,15 +384,24 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         if abs(tp-price) / abs(price-sl) < 2:
             raise HTTPException(status_code=400, detail="Minimum 1:2 R:R nem teljesül.")
         per_lot = mt5.order_calc_profit(typ, symbol, 1.0, price, sl)
-        if per_lot is None or per_lot >= 0:
+        if per_lot is None or not math.isfinite(float(per_lot)) or float(per_lot) >= 0:
             raise HTTPException(status_code=503, detail="SL-veszteség nem számítható.")
-        budget = float(account.balance) * risk_pct / 100
-        step = float(info.volume_step)
+        balance = float(account.balance)
+        min_volume, max_volume, step = float(info.volume_min), float(info.volume_max), float(info.volume_step)
+        if not all(math.isfinite(v) and v > 0 for v in (balance, min_volume, max_volume, step)) or min_volume > max_volume:
+            raise HTTPException(status_code=503, detail="A számlaegyenleg vagy bróker lotméret-specifikáció hibás.")
+        budget = balance * risk_pct / 100
+        if not math.isfinite(budget) or budget <= 0:
+            raise HTTPException(status_code=503, detail="A kockázati keret nem számítható.")
         raw_volume = (budget / abs(float(per_lot))) / step
-        volume = min(float(info.volume_max), round(math.floor(raw_volume + 1e-12) * step, 8))
-        if volume < float(info.volume_min):
+        if not math.isfinite(raw_volume) or raw_volume <= 0:
+            raise HTTPException(status_code=503, detail="A biztonságos lotméret nem számítható.")
+        volume = min(max_volume, round(math.floor(raw_volume + 1e-12) * step, 8))
+        if not math.isfinite(volume) or volume < min_volume:
             raise HTTPException(status_code=400, detail="Biztonságos lotméret kisebb a bróker minimumánál.")
         new_loss = mt5.order_calc_profit(typ, symbol, volume, price, sl)
+        if new_loss is None or not math.isfinite(float(new_loss)) or float(new_loss) >= 0:
+            raise HTTPException(status_code=503, detail="A számított pozíció kockázata nem érvényes.")
         total_loss = 0.0
         for p in all_positions:
             if not p.sl:
