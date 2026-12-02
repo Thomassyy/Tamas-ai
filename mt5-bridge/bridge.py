@@ -119,12 +119,35 @@ def positions(authorization: str | None = Header(default=None)):
 
 @app.get("/tick/{symbol}")
 def tick(symbol: str, authorization: str | None = Header(default=None)):
+    """Read-only tick snapshot; select the symbol before requesting its latest quote."""
     authorize(authorization); connect()
     try:
-        item = mt5.symbol_info_tick(symbol)
-        if item is None: raise HTTPException(status_code=404, detail=f"No tick for symbol: {symbol}")
-        return {"symbol": symbol, "tick": serial(item), "mode": "READ_ONLY"}
-    finally: mt5.shutdown()
+        normalized = symbol.upper()
+        if normalized != "XAUUSD":
+            raise HTTPException(status_code=400, detail="Only XAUUSD tick data is supported.")
+        if not mt5.symbol_select(normalized, True):
+            code, message = mt5.last_error()
+            raise HTTPException(status_code=503, detail=f"MT5 symbol_select failed: {code} {message}")
+        item = mt5.symbol_info_tick(normalized)
+        if item is None:
+            code, message = mt5.last_error()
+            raise HTTPException(status_code=503, detail=f"MT5 XAUUSD tick unavailable: {code} {message}")
+        bid, ask = float(item.bid), float(item.ask)
+        tick_time = int(getattr(item, "time", 0) or 0)
+        tick_time_msc = int(getattr(item, "time_msc", 0) or 0)
+        now = datetime.now(timezone.utc)
+        age_seconds = round(now.timestamp() - (tick_time_msc / 1000 if tick_time_msc > 0 else tick_time), 3) if (tick_time_msc > 0 or tick_time > 0) else None
+        return {
+            "symbol": normalized,
+            "tick": serial(item),
+            "checkedAt": now.isoformat(),
+            "tickTime": datetime.fromtimestamp(tick_time_msc / 1000 if tick_time_msc > 0 else tick_time, timezone.utc).isoformat() if (tick_time_msc > 0 or tick_time > 0) else None,
+            "ageSeconds": age_seconds,
+            "bidAskValid": bool(math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask),
+            "mode": "READ_ONLY",
+        }
+    finally:
+        mt5.shutdown()
 
 
 
