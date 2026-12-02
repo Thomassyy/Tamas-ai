@@ -35,6 +35,13 @@ class PaperSimulationTests(unittest.TestCase):
         self.assertFalse(result["order_sent"])
         self.assertTrue(all(check["passed"] for check in result["checks"]))
 
+    def test_mismatched_entry_price_is_rejected(self):
+        result = simulate_xau_preflight(valid_snapshot(entry=1500.0))
+        self.assertFalse(result["approved"])
+        self.assertFalse(result["executed"])
+        entry_check = next(c for c in result["checks"] if c["name"] == "Belépési ár")
+        self.assertFalse(entry_check["passed"])
+
     def test_layered_entries_allow_second_through_fifth_position(self):
         positions = []
         for _ in range(5):
