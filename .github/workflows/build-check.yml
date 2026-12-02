@@ -6,6 +6,7 @@ on:
       - feature/persistent-memory-postgres
       - feature/postgres-memory-api
       - mt5-riskstate-render-integration
+      - feature/xau-atr-layered-engine
   workflow_dispatch:
 
 jobs:
@@ -14,17 +15,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Check MT5 bridge Python syntax
-        run: python -m py_compile mt5-bridge/bridge.py
-      - name: Test MT5 risk guards
-        run: python -m unittest discover -s mt5-bridge -p 'test_*.py' -v
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          node-version: 22
+          python-version: "3.12"
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: bun install --frozen-lockfile
+      - name: Compile MT5 bridge modules
+        run: python -m py_compile mt5-bridge/bridge.py mt5-bridge/risk_guards.py mt5-bridge/account_policy.py mt5-bridge/paper_simulation.py
+      - name: Run MT5 bridge safety tests
+        working-directory: mt5-bridge
+        run: python -m unittest -v
+      - name: Run XAUUSD paper-layer tests
+        run: bun run test:paper
+      - name: Run XAUUSD live-layer policy tests (no orders)
+        run: bun run test:live-layer
       - name: TypeScript check
-        run: npm run lint
+        run: bun run lint
       - name: Production build
-        run: npm run build
+        run: bun run build
