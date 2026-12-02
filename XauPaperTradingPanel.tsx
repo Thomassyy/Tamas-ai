@@ -59,6 +59,7 @@ export function XauPaperTradingPanel() {
         const t=await tr.json(), f=await cr.json();
         const bid=Number(t.tick?.bid??t.bid), ask=Number(t.tick?.ask??t.ask), age=Number(t.ageSeconds);
         const candles=(f.candles??[]).map((c:Candle)=>c).filter((c:Candle)=>[c.time,c.open,c.high,c.low,c.close].every(Number.isFinite)).sort((a:Candle,b:Candle)=>a.time-b.time);
+        if(f.closedCandlesOnly!==true||candles.length<55)throw new Error("A Bridge nem igazolta a lezárt M1 gyertyákat; nincs szimuláció.");
         if(f.mode!=="READ_ONLY"||t.mode!=="READ_ONLY"||!Number.isFinite(bid)||!Number.isFinite(ask)||bid<=0||ask<bid)throw new Error("Érvénytelen vagy nem READ_ONLY piaci adat.");
         if(!Number.isFinite(age)||age < -5||age > 30)throw new Error("Elavult XAUUSD árfolyam; a szimuláció biztonságból szünetel.");
         const analysis=getSignal(candles);
