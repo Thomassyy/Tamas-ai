@@ -35,14 +35,31 @@ class PaperSimulationTests(unittest.TestCase):
         self.assertFalse(result["order_sent"])
         self.assertTrue(all(check["passed"] for check in result["checks"]))
 
-    def test_existing_xau_position_blocks_second_entry(self):
+    def test_layered_entries_allow_second_through_fifth_position(self):
+        positions = []
+        for _ in range(4):
+            result = simulate_xau_preflight(valid_snapshot(positions=positions))
+            self.assertTrue(result["approved"])
+            positions.append({"symbol": "XAUUSD", "risk_percent": 0.5})
+        blocked = simulate_xau_preflight(valid_snapshot(positions=positions))
+        self.assertFalse(blocked["approved"])
+        self.assertFalse(blocked["executed"])
+        exposure = next(c for c in blocked["checks"] if c["name"] == "Ötös XAUUSD rétegkorlát")
+        self.assertFalse(exposure["passed"])
+
+    def test_fifth_entry_is_allowed_when_only_four_xau_positions_exist(self):
+        positions = [{"symbol": "XAUUSD", "risk_percent": 0.5} for _ in range(4)]
+        result = simulate_xau_preflight(valid_snapshot(positions=positions))
+        self.assertTrue(result["approved"])
+
+    def test_pending_xau_orders_share_the_five_layer_cap(self):
         result = simulate_xau_preflight(valid_snapshot(
-            positions=[{"symbol": "XAUUSD", "risk_percent": 0.5}]
+            positions=[{"symbol": "XAUUSD", "risk_percent": 0.5} for _ in range(3)],
+            pending_orders=[{"symbol": "XAUUSD", "risk_percent": 0.5} for _ in range(2)]
         ))
         self.assertFalse(result["approved"])
-        self.assertFalse(result["executed"])
 
-    def test_other_symbol_does_not_consume_xau_single_position_limit(self):
+    def test_other_symbol_does_not_consume_xau_layer_limit(self):
         result = simulate_xau_preflight(valid_snapshot(
             positions=[{"symbol": "EURUSD", "risk_percent": 0.5}]
         ))
