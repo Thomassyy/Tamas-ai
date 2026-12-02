@@ -4,7 +4,7 @@ import { evaluatePaperLayerEntry } from "../paperLayerPolicy";
 
 type Candle = { time:number; open:number; high:number; low:number; close:number };
 const ownerId = "owner";
-const strategyVersion = "xau-m1-ema20-ema50-rsi14-atr14-v1";
+const strategyVersion = "xau-m1-ema20-ema50-rsi14-atr14-layered-1atr-v2";
 let pool:Pool|undefined;
 function database():Pool {
   if(!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not configured");
