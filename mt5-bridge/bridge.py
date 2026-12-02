@@ -3,7 +3,7 @@ import math
 from datetime import datetime, timezone, timedelta
 from typing import Any
 import MetaTrader5 as mt5
-from risk_guards import xau_position_limit_reached
+from risk_guards import xau_exposure_limit_reached
 from account_policy import account_mode_name, is_real_account_mode
 from fastapi import FastAPI, Header, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
@@ -445,7 +445,9 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         ):
             raise HTTPException(status_code=409, detail="Duplikált jelzés pozícióban vagy függő megbízásban.")
         now_utc = datetime.now(timezone.utc)
-        day_start_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+        server_offset = mt5_server_utc_offset(now_utc)
+        server_now = now_utc + server_offset
+        day_start_utc = server_now.replace(hour=0, minute=0, second=0, microsecond=0) - server_offset
         todays_deals = mt5.history_deals_get(day_start_utc, now_utc)
         if todays_deals is None:
             raise HTTPException(status_code=503, detail="A napi MT5 ügyletelőzmény nem ellenőrizhető; duplikációvédelem leállt.")
