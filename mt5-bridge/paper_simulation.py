@@ -49,9 +49,16 @@ def simulate_xau_preflight(snapshot):
     add("Spread", spread_ok, "A spread nem lépheti túl a beállított korlátot.")
 
     price = ask if direction == "BUY" else bid
+    entry_ok = (
+        entry is not None and price is not None and entry > 0
+        and abs(entry - price) <= 1e-9
+    )
+    add("Belépési ár", entry_ok,
+        "Piaci BUY esetén a belépési árnak az aktuális ask, SELL esetén az aktuális bid árral kell egyeznie.")
+
     levels_ok = (
-        entry is not None and sl is not None and tp is not None
-        and entry > 0 and sl > 0 and tp > 0
+        entry_ok and sl is not None and tp is not None
+        and sl > 0 and tp > 0
         and ((direction == "BUY" and sl < price < tp)
              or (direction == "SELL" and tp < price < sl))
     )
