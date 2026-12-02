@@ -67,26 +67,34 @@ def simulate_xau_preflight(snapshot):
     risk_ok = risk_pct is not None and 0 < risk_pct <= 1
     add("Egyedi kockázat", risk_ok, "Ügyletenként legfeljebb 1% kockázat engedélyezett.")
 
+    pending_orders = snapshot.get("pending_orders", [])
     positions_ok = isinstance(positions, list) and len(positions) <= 50
-    xau_count = sum(
+    pending_ok = isinstance(pending_orders, list) and len(pending_orders) <= 50
+    xau_position_count = sum(
         1 for position in positions
         if isinstance(position, dict) and str(position.get("symbol", "")).upper() == "XAUUSD"
     ) if positions_ok else 0
-    add("Egy nyitott XAUUSD pozíció", positions_ok and xau_count == 0,
-        "Már nyitott XAUUSD pozíció vagy hiányos pozíciólista esetén új belépés tiltva.")
+    xau_pending_count = sum(
+        1 for order in pending_orders
+        if isinstance(order, dict) and str(order.get("symbol", "")).upper() == "XAUUSD"
+    ) if pending_ok else 0
+    exposure_ok = (
+        positions_ok and pending_ok
+        and xau_position_count + xau_pending_count < 5
+        and all(isinstance(item, dict) for item in positions)
+        and all(isinstance(item, dict) for item in pending_orders)
+    )
+    add("Ötös XAUUSD rétegkorlát", exposure_ok,
+        "Legfeljebb 5 nyitott XAUUSD pozíció és függő megbízás együtt; az ötödik még engedélyezett.")
 
-    existing_risk_ok = positions_ok and all(
-        isinstance(position, dict)
-        and isinstance(position.get("risk_percent"), (int, float))
-        and isfinite(float(position["risk_percent"]))
-        and 0 <= float(position["risk_percent"]) <= 1
-        for position in positions
-    )
-    existing_risk = sum(float(p["risk_percent"]) for p in positions) if existing_risk_ok else float("inf")
-    total_risk_ok = (
-        existing_risk_ok and risk_ok
-        and existing_risk + risk_pct <= 5
-    )
+    def valid_existing_risk(item):
+        value = item.get("risk_percent") if isinstance(item, dict) else None
+        return isinstance(value, (int, float)) and isfinite(float(value)) and 0 <= float(value) <= 1
+
+    existing_items = positions + pending_orders if positions_ok and pending_ok else []
+    existing_risk_ok = positions_ok and pending_ok and all(valid_existing_risk(item) for item in existing_items)
+    existing_risk = sum(float(item["risk_percent"]) for item in existing_items) if existing_risk_ok else float("inf")
+    total_risk_ok = existing_risk_ok and risk_ok and existing_risk + risk_pct <= 5
     add("Összesített kockázat", total_risk_ok, "Az összesített nyitott kockázat legfeljebb 5% lehet.")
 
     daily_ok = daily_loss is not None and daily_loss < 5
