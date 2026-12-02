@@ -136,7 +136,7 @@ export async function runAutonomousXauCycle(options:BridgeOptions) {
     riskPercent:Number(p.riskPercent),
   }));
   const layerDecision=evaluateLiveXauLayer({
-    direction:analysis.direction,
+    direction:analysis.direction as "BUY"|"SELL",
     price:analysis.last.close,
     atr:analysis.atr,
     managedPositions:layerPositions,
