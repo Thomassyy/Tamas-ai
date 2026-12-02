@@ -570,7 +570,106 @@ async function executeMt5BridgeOrder(
   }
 }
 
+
+async function fetchXauMarketSnapshot(): Promise<Record<string, unknown>> {
+  const gate = checkMt5LiveSecurityGate();
+  if (!gate.bridgeUrlValid || !gate.bridgeTokenConfigured || !gate.safeBridgeUrl) {
+    throw new Error("Az MT5 Bridge URL vagy token nincs beállítva.");
+  }
+  const headers = { Authorization: `Bearer ${(process.env.VANTAGE_MT5_BRIDGE_TOKEN ?? "").trim()}` };
+  const [tickResponse, candlesResponse] = await Promise.all([
+    fetch(`${gate.safeBridgeUrl}/tick/XAUUSD`, {
+      headers, signal: AbortSignal.timeout(10000), redirect: "error", cache: "no-store",
+    }),
+    fetch(`${gate.safeBridgeUrl}/candles/XAUUSD/M1?count=120`, {
+      headers, signal: AbortSignal.timeout(10000), redirect: "error", cache: "no-store",
+    }),
+  ]);
+  if (!tickResponse.ok) throw new Error(`MT5 XAUUSD tick HTTP ${tickResponse.status}`);
+  if (!candlesResponse.ok) throw new Error(`MT5 XAUUSD M1 gyertyák HTTP ${candlesResponse.status}`);
+  const tickPayload = await tickResponse.json() as {
+    mode?: string; tick?: { bid?: number; ask?: number; time?: number; time_msc?: number };
+  };
+  const candlePayload = await candlesResponse.json() as {
+    mode?: string; closedCandlesOnly?: boolean; candles?: {
+      time?: number; timeIso?: string; open?: number; high?: number; low?: number; close?: number;
+    }[];
+  };
+  if (tickPayload.mode !== "READ_ONLY" || candlePayload.mode !== "READ_ONLY" ||
+      candlePayload.closedCandlesOnly !== true || !Array.isArray(candlePayload.candles)) {
+    throw new Error("Az MT5 adatfolyam nem igazolt READ_ONLY, lezárt gyertyás adat.");
+  }
+  const bid = Number(tickPayload.tick?.bid);
+  const ask = Number(tickPayload.tick?.ask);
+  const tickTime = Number(tickPayload.tick?.time);
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid ||
+      !Number.isFinite(tickTime) || tickTime <= 0 ||
+      Math.abs(Date.now() / 1000 - tickTime) > 90) {
+    throw new Error("Az XAUUSD tick hiányos vagy 90 másodpercnél régebbi.");
+  }
+  const candles = candlePayload.candles.map((c) => ({
+    time: Number(c.time), timeIso: String(c.timeIso ?? ""),
+    open: Number(c.open), high: Number(c.high), low: Number(c.low), close: Number(c.close),
+  }));
+  if (candles.length < 60 || candles.some((c, i) =>
+    !Number.isFinite(c.time) || ![c.open, c.high, c.low, c.close].every(Number.isFinite) ||
+    c.low <= 0 || c.high < c.low || c.open < c.low || c.open > c.high ||
+    c.close < c.low || c.close > c.high || (i > 0 && c.time <= candles[i - 1].time)
+  )) {
+    throw new Error("Az MT5 M1 gyertyaadat hiányos, hibás vagy nem időrendben érkezett.");
+  }
+
+  const closes = candles.map((c) => c.close);
+  const ema = (values: number[], period: number): number => {
+    let value = values.slice(0, period).reduce((sum, item) => sum + item, 0) / period;
+    const alpha = 2 / (period + 1);
+    for (let i = period; i < values.length; i++) value = values[i] * alpha + value * (1 - alpha);
+    return value;
+  };
+  const changes = closes.slice(1).map((value, i) => value - closes[i]);
+  let avgGain = changes.slice(0, 14).reduce((sum, value) => sum + Math.max(value, 0), 0) / 14;
+  let avgLoss = changes.slice(0, 14).reduce((sum, value) => sum + Math.max(-value, 0), 0) / 14;
+  for (let i = 14; i < changes.length; i++) {
+    avgGain = (avgGain * 13 + Math.max(changes[i], 0)) / 14;
+    avgLoss = (avgLoss * 13 + Math.max(-changes[i], 0)) / 14;
+  }
+  const rsi = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
+
+  const trueRanges = candles.slice(1).map((c, i) => Math.max(
+    c.high - c.low,
+    Math.abs(c.high - candles[i].close),
+    Math.abs(c.low - candles[i].close),
+  ));
+  let atr = trueRanges.slice(0, 14).reduce((sum, value) => sum + value, 0) / 14;
+  for (let i = 14; i < trueRanges.length; i++) atr = (atr * 13 + trueRanges[i]) / 14;
+
+  return {
+    symbol: "XAUUSD",
+    timeframe: "M1",
+    mode: "READ_ONLY",
+    source: "Vantage MT5 Bridge",
+    checkedAt: new Date().toISOString(),
+    tickTime: new Date(tickTime * 1000).toISOString(),
+    bid, ask, spread: Number((ask - bid).toFixed(3)),
+    indicators: {
+      rsi14: Number(rsi.toFixed(2)),
+      ema20: Number(ema(closes, 20).toFixed(2)),
+      ema50: Number(ema(closes, 50).toFixed(2)),
+      atr14: Number(atr.toFixed(3)),
+      calculation: "Szerveroldali számítás 120 lezárt M1 gyertyából; RSI/ATR Wilder, EMA SMA-seed",
+    },
+    candleCount: candles.length,
+    closedCandlesOnly: true,
+    latestClosedCandles: candles.slice(-5),
+  };
+}
+
 const TAMAS_AI_TOOLS: FunctionDeclaration[] = [
+  {
+    name: "get_xau_market_snapshot",
+    description: "Lekéri az aktuális XAUUSD Bid/Ask árat és 120 lezárt M1 gyertyát közvetlenül a hitelesített MT5 Bridge-ből, majd szerveroldalon kiszámítja az RSI(14), EMA(20), EMA(50) és ATR(14) értékeket. MINDIG ezt az eszközt használd, ha a felhasználó aktuális XAUUSD piacot, technikai indikátorokat, vételi/eladási lehetőséget vagy piaci elemzést kér. Ha az adat nem érhető el vagy elavult, mondd ki, hogy nincs megbízható adat, és ne találj ki értékeket vagy jelzést. Ez az eszköz kizárólag READ_ONLY adatlekérés, nem nyit és nem zár pozíciót.",
+    parameters: { type: Type.OBJECT, properties: {} },
+  },
   {
     name: "get_past_conversations",
     description:
@@ -738,6 +837,16 @@ async function executeAutonomousTool(
   const todayLossPercent = Number((stats as { todayLossPercent?: number }).todayLossPercent ?? 0);
 
   switch (name) {
+    case "get_xau_market_snapshot": {
+      toolTraces.push("Élő XAUUSD MT5 adatok és technikai indikátorok lekérdezése");
+      try {
+        return await fetchXauMarketSnapshot();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Ismeretlen MT5 adatkapcsolati hiba.";
+        return { available: false, mode: "READ_ONLY", error: message, signal: "NO_SIGNAL" };
+      }
+    }
+
     case "get_past_conversations": {
       toolTraces.push("Korábbi beszélgetések lekérdezése");
       const q = String(args.searchQuery ?? "").trim().toLowerCase();
@@ -1142,7 +1251,8 @@ function buildSystemInstruction(mode: AssistantMode, autonomousEnabled: boolean)
     `A mai pontos dátum: ${todayHu}.`,
     "Te egy modern, barátságos, megbízható és intelligens magyar nyelvű AI-asszisztens vagy, aki önállóan is képes használni az alkalmazás beépített eszközeit.",
     "Mindig természetes, helyes, választékos magyar nyelven válaszolj, hacsak a felhasználó kifejezetten nem kér más nyelvet.",
-    "Ha a felhasználó korábbi beszélgetésekre, XAUUSD kereskedési naplóra, statisztikákra, tanulságokra, grafikon/piaci elemzésre vagy pozíciókezelésre kérdez rá, használd a rendelkezésedre álló eszközöket (get_past_conversations, get_trading_journal_and_stats, get_retained_lessons, save_trading_lesson, log_xau_trade, run_strategy_backtest, open_xau_position, close_xau_position).",
+    "Ha a felhasználó aktuális XAUUSD piacról, technikai indikátorokról, vételi/eladási jelzésről vagy piaci elemzésről kérdez, MINDIG először hívd meg a get_xau_market_snapshot eszközt, és kizárólag annak visszaadott adataiból dolgozz. Ha az eszköz available=false értéket ad, ne adj piaci jelzést, ne találj ki Bid/Ask, gyertya vagy indikátorértékeket, és mondd el a konkrét hibát. A paper-learning eredménye nem bizonyít élő piaci elemzést.",
+    "Ha a felhasználó korábbi beszélgetésekre, XAUUSD kereskedési naplóra, statisztikákra, tanulságokra vagy pozíciókezelésre kérdez rá, használd a rendelkezésedre álló eszközöket (get_past_conversations, get_trading_journal_and_stats, get_retained_lessons, save_trading_lesson, log_xau_trade, run_strategy_backtest, open_xau_position, close_xau_position).",
     `Az önálló működési mód állapota jelenleg: ${autonomousEnabled ? "BEKAPCSOLVA (külön jóváhagyás nélkül elindíthatod a műveleteket, ha minden biztonsági feltétel teljesül)" : "KIKAPCSOLVA (elemzésekhez és olvasáshoz használhatod az eszközöket, de éles MT5 pozíciónyitást csak bekapcsolt önálló mód + aktív biztonsági feltételek mellett végezhetsz)"}.`,
     "MEGVÁLTOZTATHATATLAN BIZTONSÁGI ÉS KOCKÁZATI SZABÁLYOK: Soha ne lépd túl és soha ne módosítsd a limiteket! Automatikusan választott Take Profit (ha nincs külön megadva, a szerver a Stop Loss alapján választja); kötelező a Stop Loss minden pozíciónál; minimum 1:2 kockázat/nyereség arány kötelező; több különálló pozíció nyitható; egy pozíció tervezett kockázata legfeljebb 1%; az összes nyitott pozíció együttes kockázata legfeljebb 5%; a napi maximális veszteség 5%; azonos jelzésre tilos dupla pozíciót nyitni; az összefüggő pozíciók kockázatát együtt kell figyelni.",
     "Ha a felhasználó képgenerálást vagy új kép rajzolását kéri, udvariasan és egyértelműen jelezd neki, hogy a TAMÁS AI ingyenes alapváltozatában a képgenerálás jelenleg nem aktív, mert a képgeneráló modellek fizetős API-kulcsot igényelnek.",
