@@ -1,0 +1,23 @@
+name: MT5 Bridge Safety Checks
+
+on:
+  push:
+    branches:
+      - mt5-riskstate-render-integration
+  pull_request:
+    branches:
+      - mt5-riskstate-render-integration
+
+jobs:
+  bridge-safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile bridge modules
+        run: python -m py_compile mt5-bridge/bridge.py mt5-bridge/risk_guards.py mt5-bridge/account_policy.py
+      - name: Run bridge safety tests
+        working-directory: mt5-bridge
+        run: python -m unittest -v
