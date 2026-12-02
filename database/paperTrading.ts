@@ -127,7 +127,7 @@ export async function runPaperTradingCycle(candles:Candle[]) {
       direction:row.direction as "BUY"|"SELL",entryPrice:Number(row.entry_price),riskPercent:Number(row.risk_percent)
     }));
     const layerDecision=a.direction?evaluatePaperLayerEntry({
-      direction:a.direction,price:a.last.close,atr:a.a,openPositions,
+      direction:a.direction as "BUY"|"SELL",price:a.last.close,atr:a.a,openPositions,
       maxPositions:5,maxTotalRiskPercent:5,riskPerTradePercent:1
     }):{allowed:false,reason:"NO_SIGNAL",favorableMove:0,referencePrice:null};
     let openedId:string|null=null;
