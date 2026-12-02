@@ -323,7 +323,7 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         if not (0 < risk_pct <= 1 and 0 < sl < float("inf") and 0 < tp < float("inf")):
             raise HTTPException(status_code=400, detail="Érvénytelen SL/TP/kockázat; max. 1% engedélyezett.")
         all_positions = mt5.positions_get()
-        if all_positions is None or account.balance <= 0:
+        if all_positions is None or not math.isfinite(float(account.balance)) or float(account.balance) <= 0:
             raise HTTPException(status_code=503, detail="Nyitott pozíciók vagy egyenleg nem ellenőrizhető.")
         if xau_position_limit_reached(all_positions, max_positions=1):
             raise HTTPException(status_code=423, detail="Már van nyitott XAUUSD pozíció; az egypozíciós biztonsági korlát miatt új belépés tiltva.")
@@ -408,14 +408,16 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
                 raise HTTPException(status_code=423, detail="Meglévő pozíció SL nélkül; új nyitás tiltva.")
             pt = mt5.ORDER_TYPE_BUY if p.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_SELL
             loss = mt5.order_calc_profit(pt, p.symbol, p.volume, p.price_open, p.sl)
-            if loss is None:
+            if loss is None or not math.isfinite(float(loss)):
                 raise HTTPException(status_code=503, detail="Meglévő pozíciók kockázata nem számítható.")
             total_loss += max(0, -float(loss))
+            if not math.isfinite(total_loss):
+                raise HTTPException(status_code=503, detail="A meglévő pozíciók összesített kockázata hibás.")
         if new_loss is None or abs(float(new_loss)) > budget * 1.001 or (total_loss + abs(float(new_loss))) / float(account.balance) * 100 > 5:
             raise HTTPException(status_code=423, detail="Az egyedi 1%-os vagy összesített 5%-os kockázati korlát sérülne.")
         required_margin = mt5.order_calc_margin(typ, symbol, volume, price)
         free_margin = float(getattr(account, "margin_free", 0.0) or 0.0)
-        if required_margin is None or not math.isfinite(float(required_margin)) or float(required_margin) <= 0 or free_margin <= 0 or float(required_margin) > free_margin * 0.8:
+        if required_margin is None or not math.isfinite(float(required_margin)) or float(required_margin) <= 0 or not math.isfinite(free_margin) or free_margin <= 0 or float(required_margin) > free_margin * 0.8:
             raise HTTPException(status_code=423, detail="A szükséges fedezet vagy a 20%-os szabad fedezeti tartalék nem biztosított.")
         req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": volume, "type": typ, "price": price, "sl": sl, "tp": tp, "deviation": 20, "magic": 261201, "comment": ("TAMAS:"+signal[-20:])[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": market_filling_mode(info)}
         check = mt5.order_check(req)
