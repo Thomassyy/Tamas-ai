@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
+import { evaluatePaperLayerEntry } from "../paperLayerPolicy";
 
 type Candle = { time:number; open:number; high:number; low:number; close:number };
 const ownerId = "owner";
@@ -121,9 +122,16 @@ export async function runPaperTradingCycle(candles:Candle[]) {
         closedIds.push(String(t.id));break;
       }
     }
-    const stillOpen=await client.query("SELECT id FROM paper_trades WHERE owner_id=$1 AND status='OPEN' LIMIT 1",[ownerId]);
+    const stillOpen=await client.query("SELECT direction,entry_price,risk_percent FROM paper_trades WHERE owner_id=$1 AND status='OPEN' ORDER BY entry_time ASC FOR UPDATE",[ownerId]);
+    const openPositions=stillOpen.rows.map((row:{direction:string;entry_price:string|number;risk_percent:string|number})=>({
+      direction:row.direction,entryPrice:Number(row.entry_price),riskPercent:Number(row.risk_percent)
+    }));
+    const layerDecision=a.direction?evaluatePaperLayerEntry({
+      direction:a.direction,price:a.last.close,atr:a.a,openPositions,
+      maxPositions:5,maxTotalRiskPercent:5,riskPerTradePercent:1
+    }):{allowed:false,reason:"NO_SIGNAL",favorableMove:0,referencePrice:null};
     let openedId:string|null=null;
-    if(stillOpen.rowCount===0&&a.direction) {
+    if(a.direction&&layerDecision.allowed) {
       const signalId=createHash("sha256").update("XAUUSD|M1|"+a.last.time+"|"+a.direction+"|"+strategyVersion).digest("hex");
       const d=a.a*1.5,sl=a.direction==="BUY"?a.last.close-d:a.last.close+d,tp=a.direction==="BUY"?a.last.close+2*d:a.last.close-2*d;
       const confidence=Math.max(0,Math.min(100,50+Math.abs(a.e20-a.e50)/a.a*10+Math.abs(a.r-50)));
@@ -134,9 +142,9 @@ export async function runPaperTradingCycle(candles:Candle[]) {
     }
     const stats=await client.query("SELECT COUNT(*) FILTER(WHERE status='OPEN')::int AS open_count,COUNT(*) FILTER(WHERE status='CLOSED')::int AS closed_count,COUNT(*) FILTER(WHERE outcome='TP')::int AS wins,COALESCE(SUM(r_multiple) FILTER(WHERE status='CLOSED'),0)::float AS cumulative_r FROM paper_trades WHERE owner_id=$1",[ownerId]);
     const learning=await client.query("SELECT closed_count,last_learning_at,confidence_adjustment FROM paper_learning_state WHERE owner_id=$1",[ownerId]);
-    await client.query("INSERT INTO paper_learning_audit(owner_id,event_type,event_data) VALUES($1,'PAPER_CYCLE_COMPLETED',$2::jsonb)",[ownerId,JSON.stringify({candleTime:a.last.time,signal:a.direction,openedId,closedIds})]);
+    await client.query("INSERT INTO paper_learning_audit(owner_id,event_type,event_data) VALUES($1,'PAPER_CYCLE_COMPLETED',$2::jsonb)",[ownerId,JSON.stringify({candleTime:a.last.time,signal:a.direction,openedId,closedIds,layerDecision})]);
     await client.query("COMMIT");
     const s=stats.rows[0],l=learning.rows[0]||{};
-    return {openTrades:s.open_count,closedTrades:s.closed_count,winRate:s.closed_count?Number((s.wins/s.closed_count*100).toFixed(1)):0,cumulativeR:Number(s.cumulative_r),lessonsCount:Number(l.closed_count||0),lastLearningAt:l.last_learning_at||null,confidenceAdjustment:Number(l.confidence_adjustment||0),openedId,closedIds};
+    return {openTrades:s.open_count,closedTrades:s.closed_count,winRate:s.closed_count?Number((s.wins/s.closed_count*100).toFixed(1)):0,cumulativeR:Number(s.cumulative_r),lessonsCount:Number(l.closed_count||0),lastLearningAt:l.last_learning_at||null,confidenceAdjustment:Number(l.confidence_adjustment||0),openedId,closedIds,layerDecision};
   } catch(e) { await client.query("ROLLBACK");throw e; } finally { client.release(); }
 }
