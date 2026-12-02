@@ -3,7 +3,7 @@ import math
 from datetime import datetime, timezone, timedelta
 from typing import Any
 import MetaTrader5 as mt5
-from risk_guards import xau_exposure_limit_reached
+from risk_guards import valid_risk_snapshot, xau_exposure_limit_reached
 from account_policy import account_mode_name, is_real_account_mode
 from fastapi import FastAPI, Header, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
@@ -242,17 +242,23 @@ def risk_state(authorization: str | None = Header(default=None)):
             volume = float(position.volume)
             entry = float(position.price_open)
             stop = float(position.sl or 0.0)
-            if stop <= 0:
+            position_direction = (
+                "BUY" if position.type == mt5.POSITION_TYPE_BUY
+                else "SELL" if position.type == mt5.POSITION_TYPE_SELL
+                else ""
+            )
+            if not valid_risk_snapshot(position_direction, entry, stop, volume):
                 risk_complete = False
                 risk_amount = None
             else:
-                order_type = mt5.ORDER_TYPE_BUY if position.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_SELL
-                risk_amount = mt5.order_calc_profit(order_type, symbol, volume, entry, stop)
-                if risk_amount is None or not math.isfinite(float(risk_amount)):
+                order_type = mt5.ORDER_TYPE_BUY if position_direction == "BUY" else mt5.ORDER_TYPE_SELL
+                raw_risk = mt5.order_calc_profit(order_type, symbol, volume, entry, stop)
+                if raw_risk is None or not math.isfinite(float(raw_risk)):
                     risk_complete = False
                     risk_amount = None
                 else:
-                    risk_amount = max(0.0, -float(risk_amount))
+                    # A stop moved into profit is valid and contributes zero downside risk.
+                    risk_amount = max(0.0, -float(raw_risk))
                     total_open_risk += risk_amount
                     if not math.isfinite(total_open_risk):
                         risk_complete = False
@@ -283,18 +289,25 @@ def risk_state(authorization: str | None = Header(default=None)):
             entry = float(order.price_open)
             stop = float(order.sl or 0.0)
             order_type = int(order.type)
-            if stop <= 0 or volume <= 0 or not math.isfinite(volume):
-                risk_complete = False
-                risk_amount = None
-            elif order_type in buy_pending_types:
-                raw_risk = mt5.order_calc_profit(mt5.ORDER_TYPE_BUY, symbol, volume, entry, stop)
-                risk_amount = max(0.0, -float(raw_risk)) if raw_risk is not None and math.isfinite(float(raw_risk)) else None
+            if order_type in buy_pending_types:
+                pending_direction = "BUY"
+                pending_side = mt5.ORDER_TYPE_BUY
             elif order_type in sell_pending_types:
-                raw_risk = mt5.order_calc_profit(mt5.ORDER_TYPE_SELL, symbol, volume, entry, stop)
-                risk_amount = max(0.0, -float(raw_risk)) if raw_risk is not None and math.isfinite(float(raw_risk)) else None
+                pending_direction = "SELL"
+                pending_side = mt5.ORDER_TYPE_SELL
             else:
+                pending_direction = ""
+                pending_side = None
+            if not valid_risk_snapshot(pending_direction, entry, stop, volume, require_adverse_stop=True):
                 risk_complete = False
                 risk_amount = None
+            else:
+                raw_risk = mt5.order_calc_profit(pending_side, symbol, volume, entry, stop)
+                if raw_risk is None or not math.isfinite(float(raw_risk)):
+                    risk_complete = False
+                    risk_amount = None
+                else:
+                    risk_amount = max(0.0, -float(raw_risk))
             if risk_amount is None:
                 risk_complete = False
             else:
@@ -517,13 +530,18 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             raise HTTPException(status_code=503, detail="A számított pozíció kockázata nem érvényes.")
         total_loss = 0.0
         for p in all_positions:
-            if not p.sl:
-                raise HTTPException(status_code=423, detail="Meglévő pozíció SL nélkül; új nyitás tiltva.")
-            pt = mt5.ORDER_TYPE_BUY if p.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_SELL
+            position_direction = (
+                "BUY" if p.type == mt5.POSITION_TYPE_BUY
+                else "SELL" if p.type == mt5.POSITION_TYPE_SELL
+                else ""
+            )
+            if not valid_risk_snapshot(position_direction, p.price_open, p.sl, p.volume):
+                raise HTTPException(status_code=423, detail="Meglévő pozíció SL/ár/lot adata hibás vagy hiányos; új nyitás tiltva.")
+            pt = mt5.ORDER_TYPE_BUY if position_direction == "BUY" else mt5.ORDER_TYPE_SELL
             loss = mt5.order_calc_profit(pt, p.symbol, p.volume, p.price_open, p.sl)
             if loss is None or not math.isfinite(float(loss)):
                 raise HTTPException(status_code=503, detail="Meglévő pozíciók kockázata nem számítható.")
-            total_loss += max(0, -float(loss))
+            total_loss += max(0.0, -float(loss))
             if not math.isfinite(total_loss):
                 raise HTTPException(status_code=503, detail="A meglévő pozíciók összesített kockázata hibás.")
         buy_pending_types = {
@@ -537,18 +555,22 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             getattr(mt5, "ORDER_TYPE_SELL_STOP_LIMIT", -1006),
         }
         for order in all_orders:
-            if not order.sl:
-                raise HTTPException(status_code=423, detail="Meglévő függő megbízás SL nélkül; új nyitás tiltva.")
             pending_type = int(order.type)
             if pending_type in buy_pending_types:
+                pending_direction = "BUY"
                 pending_side = mt5.ORDER_TYPE_BUY
             elif pending_type in sell_pending_types:
+                pending_direction = "SELL"
                 pending_side = mt5.ORDER_TYPE_SELL
             else:
                 raise HTTPException(status_code=503, detail="Ismeretlen függő megbízástípus; kockázat nem számítható.")
+            pending_volume = float(order.volume_current or order.volume_initial)
+            if not valid_risk_snapshot(
+                pending_direction, order.price_open, order.sl, pending_volume, require_adverse_stop=True
+            ):
+                raise HTTPException(status_code=423, detail="Meglévő függő megbízás SL/ár/lot adata hibás; új nyitás tiltva.")
             pending_loss = mt5.order_calc_profit(
-                pending_side, order.symbol, float(order.volume_current or order.volume_initial),
-                float(order.price_open), float(order.sl)
+                pending_side, order.symbol, pending_volume, float(order.price_open), float(order.sl)
             )
             if pending_loss is None or not math.isfinite(float(pending_loss)):
                 raise HTTPException(status_code=503, detail="Függő megbízás kockázata nem számítható.")
