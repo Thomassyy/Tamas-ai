@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - mt5-riskstate-render-integration
+      - feature/xau-atr-layered-engine
   pull_request:
     branches:
       - mt5-riskstate-render-integration
@@ -13,6 +14,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install application dependencies
+        run: bun install --frozen-lockfile
+      - name: Run XAUUSD paper-layer tests
+        run: bun run test:paper
+      - name: Check TypeScript and production build
+        run: bun run lint && bun run build
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
