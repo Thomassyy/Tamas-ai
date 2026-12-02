@@ -1,6 +1,7 @@
 import os
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 from typing import Any
 import MetaTrader5 as mt5
 from risk_guards import xau_position_limit_reached
@@ -29,6 +30,16 @@ def connect() -> None:
     if not mt5.initialize(**kwargs):
         code, message = mt5.last_error()
         raise HTTPException(status_code=503, detail=f"MT5 initialize failed: {code} {message}")
+
+def mt5_server_utc_offset(at_utc: datetime | None = None) -> timedelta:
+    """Vantage MT5 server uses GMT+2 in US winter and GMT+3 during US DST."""
+    reference = (at_utc or datetime.now(timezone.utc)).astimezone(ZoneInfo("America/New_York"))
+    return timedelta(hours=3 if reference.dst() else 2)
+
+def mt5_server_epoch_to_utc(epoch_seconds: float) -> datetime:
+    """Convert Vantage's server-clock epoch representation to a true UTC instant."""
+    raw = datetime.fromtimestamp(epoch_seconds, timezone.utc)
+    return raw - mt5_server_utc_offset(raw)
 
 def serial(value: Any) -> Any:
     if hasattr(value, "_asdict"): return {k: serial(v) for k, v in value._asdict().items()}
@@ -136,12 +147,14 @@ def tick(symbol: str, authorization: str | None = Header(default=None)):
         tick_time = int(getattr(item, "time", 0) or 0)
         tick_time_msc = int(getattr(item, "time_msc", 0) or 0)
         now = datetime.now(timezone.utc)
-        age_seconds = round(now.timestamp() - (tick_time_msc / 1000 if tick_time_msc > 0 else tick_time), 3) if (tick_time_msc > 0 or tick_time > 0) else None
+        tick_epoch = (tick_time_msc / 1000 if tick_time_msc > 0 else float(tick_time)) if (tick_time_msc > 0 or tick_time > 0) else None
+        corrected_tick_time = mt5_server_epoch_to_utc(tick_epoch) if tick_epoch is not None else None
+        age_seconds = round((now - corrected_tick_time).total_seconds(), 3) if corrected_tick_time is not None else None
         return {
             "symbol": normalized,
             "tick": serial(item),
             "checkedAt": now.isoformat(),
-            "tickTime": datetime.fromtimestamp(tick_time_msc / 1000 if tick_time_msc > 0 else tick_time, timezone.utc).isoformat() if (tick_time_msc > 0 or tick_time > 0) else None,
+            "tickTime": corrected_tick_time.isoformat() if corrected_tick_time is not None else None,
             "ageSeconds": age_seconds,
             "bidAskValid": bool(math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask),
             "mode": "READ_ONLY",
@@ -308,8 +321,8 @@ def candles_m1(symbol: str, count: int = 120, authorization: str | None = Header
         rows = []
         for rate in rates:
             rows.append({
-                "time": int(rate["time"]),
-                "timeIso": datetime.fromtimestamp(int(rate["time"]), timezone.utc).isoformat(),
+                "time": int(mt5_server_epoch_to_utc(int(rate["time"])).timestamp()),
+                "timeIso": mt5_server_epoch_to_utc(int(rate["time"])).isoformat(),
                 "open": float(rate["open"]),
                 "high": float(rate["high"]),
                 "low": float(rate["low"]),
@@ -377,7 +390,7 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         if info is None or tick is None or not mt5.symbol_select(symbol, True) or info.trade_mode in (mt5.SYMBOL_TRADE_MODE_DISABLED, mt5.SYMBOL_TRADE_MODE_CLOSEONLY):
             raise HTTPException(status_code=503, detail="XAUUSD instrumentum nem kereskedhető nyitásra.")
         tick_time = int(getattr(tick, "time", 0) or 0)
-        if tick_time <= 0 or abs(datetime.now(timezone.utc).timestamp() - tick_time) > 30:
+        if tick_time <= 0 or abs((datetime.now(timezone.utc) - mt5_server_epoch_to_utc(tick_time)).total_seconds()) > 30:
             raise HTTPException(status_code=503, detail="Az XAUUSD piaci ár elavult; új pozíció tiltva.")
         bid, ask = float(tick.bid), float(tick.ask)
         if not (math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask):
@@ -489,7 +502,7 @@ def close_order(payload: dict[str, Any] = Body(...), authorization: str | None =
         if tick is None:
             raise HTTPException(status_code=503, detail="Aktuális ár nem érhető el.")
         tick_time = int(getattr(tick, "time", 0) or 0)
-        if tick_time <= 0 or abs(datetime.now(timezone.utc).timestamp() - tick_time) > 30:
+        if tick_time <= 0 or abs((datetime.now(timezone.utc) - mt5_server_epoch_to_utc(tick_time)).total_seconds()) > 30:
             raise HTTPException(status_code=503, detail="A záráshoz szükséges XAUUSD piaci ár elavult.")
         if not all(math.isfinite(float(value)) and float(value) > 0 for value in (tick.bid, tick.ask)) or float(tick.bid) > float(tick.ask):
             raise HTTPException(status_code=503, detail="A záráshoz kapott XAUUSD ár hibás.")
