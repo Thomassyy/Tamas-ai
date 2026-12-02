@@ -1,11 +1,20 @@
+import { evaluateLiveXauLayer } from "./liveLayerPolicy";
+
 type Candle = { time:number; open:number; high:number; low:number; close:number };
 type Position = { ticket?:number; symbol?:string; type?:number; entry?:number; riskPercent?:number|null; magic?:number; comment?:string };
-type RiskState = { mode?:string; source?:string; balance?:number; dailyLossPercent?:number; openRiskPercent?:number|null; riskComplete?:boolean; positions?:Position[] };
+type RiskState = {
+  mode?:string; source?:string; balance?:number; dailyLossPercent?:number;
+  openRiskPercent?:number|null; riskComplete?:boolean;
+  positions?:Position[]; pendingOrders?:Position[];
+};
 type BridgeOptions = { bridgeUrl:string; bridgeToken:string; serverGatePassed:boolean };
 
 const MAGIC = 261201;
 const MAX_CANDLE_AGE_SECONDS = 180;
 const MAX_DAILY_LOSS_PERCENT = 5;
+const MAX_XAU_EXPOSURE = 5;
+const MAX_TOTAL_RISK_PERCENT = 5;
+const RISK_PER_LAYER_PERCENT = 1;
 let lastProcessedCandleTime = 0;
 
 function ema(values:number[], period:number):number {
@@ -44,9 +53,9 @@ async function bridgePost<T>(url:string,token:string,body:Record<string,unknown>
 }
 
 /**
- * One closed-M1-candle decision. It is intentionally disabled unless the
- * deployment-level opt-in, server security gate, and Bridge opt-in all pass.
- * This rule strategy is experimental and must not be represented as profitable.
+ * One closed-M1-candle decision. Layering is evaluated here, but live execution
+ * still requires the deployment opt-in, server security gate, and Windows
+ * Bridge opt-in. The strategy is experimental and not represented as profitable.
  */
 export async function runAutonomousXauCycle(options:BridgeOptions) {
   if((process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH??"").trim().toLowerCase()==="true")
@@ -65,7 +74,8 @@ export async function runAutonomousXauCycle(options:BridgeOptions) {
     throw new Error("Az XAUUSD lezárt M1 gyertyaadat nem hitelesíthető.");
   if(risk.mode!=="READ_ONLY"||risk.source!=="MT5_ACCOUNT_AND_HISTORY"||risk.riskComplete!==true||
      !Number.isFinite(risk.balance)||Number(risk.balance)<=0||
-     !Number.isFinite(risk.dailyLossPercent)||!Number.isFinite(risk.openRiskPercent))
+     !Number.isFinite(risk.dailyLossPercent)||!Number.isFinite(risk.openRiskPercent)||
+     !Array.isArray(risk.positions)||!Array.isArray(risk.pendingOrders))
     throw new Error("Az MT5 hitelesített kockázati állapota hiányos.");
   if(Number(risk.dailyLossPercent)>=MAX_DAILY_LOSS_PERCENT)
     return {state:"DAILY_STOP",message:"Az 5%-os napi veszteséglimit elérve; új belépés tiltva."};
@@ -82,15 +92,29 @@ export async function runAutonomousXauCycle(options:BridgeOptions) {
   if(analysis.last.time<=lastProcessedCandleTime)return {state:"ALREADY_PROCESSED",candleTime:analysis.last.time};
   lastProcessedCandleTime=analysis.last.time;
 
-  const xauPositions=(risk.positions??[]).filter(p=>(p.symbol??"").toUpperCase()==="XAUUSD");
+  const xauPositions=risk.positions.filter(p=>(p.symbol??"").toUpperCase()==="XAUUSD");
+  const xauPending=risk.pendingOrders.filter(p=>(p.symbol??"").toUpperCase()==="XAUUSD");
+  if(xauPending.length>0)
+    return {state:"PENDING_ORDER_PRESENT",message:"Már van XAUUSD függő megbízás; új TAMÁS AI belépés tiltva."};
+  if(xauPositions.length>=MAX_XAU_EXPOSURE)
+    return {state:"MAX_XAU_EXPOSURE",message:"Elérte az 5 XAUUSD pozícióra beállított korlátot."};
+
   const managed=xauPositions.filter(p=>Number(p.magic)===MAGIC&&(p.comment??"").startsWith("TAMAS:"));
   const manual=xauPositions.filter(p=>!managed.includes(p));
-  if(managed.length>1)return {state:"POSITION_CONFLICT",message:"Több TAMÁS AI XAUUSD pozíció található; automatikus új művelet leállítva."};
+  if(manual.length>0)
+    return {state:"MANUAL_POSITION_PRESENT",message:"Kézi vagy más rendszer által nyitott XAUUSD pozíció van; a TAMÁS AI nem nyúl hozzá és nem nyit mellé."};
 
-  if(managed.length===1){
-    const p=managed[0];
-    const currentDirection=p.type===0?"BUY":"SELL";
-    if(analysis.direction&&analysis.direction!==currentDirection){
+  let currentDirection:"BUY"|"SELL"|null=null;
+  if(managed.length>0) {
+    const directions=managed.map(p=>p.type===0?"BUY":p.type===1?"SELL":null);
+    if(directions.some(d=>d===null)||directions.some(d=>d!==directions[0]))
+      return {state:"POSITION_CONFLICT",message:"A TAMÁS AI pozíciók iránya vagy típusa ellentmondásos; új művelet tiltva."};
+    currentDirection=directions[0] as "BUY"|"SELL";
+
+    if(analysis.direction&&analysis.direction!==currentDirection) {
+      if(managed.length>1)
+        return {state:"DIRECTION_CONFLICT",message:"Az új jelzés ellentétes a többrétegű pozíciókkal; automatikus zárás helyett biztonsági blokkolás."};
+      const p=managed[0];
       const closed=await bridgePost<{executed?:boolean;mode?:string;retcode?:number;ticket?:number}>(
         base+"/orders/close",options.bridgeToken,{symbol:"XAUUSD",positionId:String(p.ticket??"")}
       );
@@ -98,22 +122,50 @@ export async function runAutonomousXauCycle(options:BridgeOptions) {
         throw new Error("Az ellenkező jelzésre indított zárást a Bridge nem igazolta.");
       return {state:"POSITION_CLOSED",ticket:p.ticket,direction:currentDirection,reason:"Ellenkező irányú lezárt M1 jelzés."};
     }
-    return {state:"POSITION_HELD",ticket:p.ticket,direction:currentDirection,signal:analysis.direction??"WAIT"};
   }
-  if(manual.length>0)return {state:"MANUAL_POSITION_PRESENT",message:"Kézi XAUUSD pozíció van nyitva; a TAMÁS AI nem nyúl hozzá és nem nyit mellé."};
-  if(!analysis.direction)return {state:"NO_SIGNAL",candleTime:analysis.last.time,message:"Nincs teljesülő BUY/SELL jelzés."};
+
+  if(!analysis.direction) {
+    return managed.length
+      ? {state:"POSITION_HELD",ticket:managed[0].ticket,direction:currentDirection,signal:"WAIT",openLayers:managed.length}
+      : {state:"NO_SIGNAL",candleTime:analysis.last.time,message:"Nincs teljesülő BUY/SELL jelzés."};
+  }
+
+  const layerPositions=managed.map(p=>({
+    direction:(p.type===0?"BUY":"SELL") as "BUY"|"SELL",
+    entryPrice:Number(p.entry),
+    riskPercent:Number(p.riskPercent),
+  }));
+  const layerDecision=evaluateLiveXauLayer({
+    direction:analysis.direction,
+    price:analysis.last.close,
+    atr:analysis.atr,
+    managedPositions:layerPositions,
+    accountOpenRiskPercent:Number(risk.openRiskPercent),
+    maxPositions:MAX_XAU_EXPOSURE,
+    maxTotalRiskPercent:MAX_TOTAL_RISK_PERCENT,
+    riskPerTradePercent:RISK_PER_LAYER_PERCENT,
+  });
+  if(!layerDecision.allowed)
+    return {state:"LAYER_BLOCKED",reason:layerDecision.reason,openLayers:managed.length,layerDecision};
 
   const distance=analysis.atr*1.5;
   const stopLoss=analysis.direction==="BUY"?analysis.last.close-distance:analysis.last.close+distance;
   const takeProfit=analysis.direction==="BUY"?analysis.last.close+distance*2:analysis.last.close-distance*2;
-  const signalId=("M1_"+analysis.last.time+"_"+analysis.direction).slice(0,48);
+  const signalId=("M1_"+analysis.last.time+"_"+analysis.direction+"_L"+layerDecision.layerNumber).slice(0,48);
   const opened=await bridgePost<{executed?:boolean;mode?:string;retcode?:number;ticket?:number;deal?:number;volume?:number;riskPercent?:number}>(
     base+"/orders/open",options.bridgeToken,{
       symbol:"XAUUSD",direction:analysis.direction,stopLoss,takeProfit,
-      riskPercent:1,signalId,rationale:"EMA20/EMA50 + RSI14 + előző lezárt M1 gyertya kitörése; ATR14 alapú SL."
+      riskPercent:RISK_PER_LAYER_PERCENT,signalId,
+      rationale:"EMA20/EMA50 + RSI14 + előző lezárt M1 gyertya kitörése; ATR14 SL; "+layerDecision.layerNumber+". lépcső, legalább 1 ATR távolság."
     }
   );
   if(opened.executed!==true||opened.mode!=="LIVE"||opened.retcode!==10009||!Number.isFinite(opened.ticket)||Number(opened.ticket)<=0)
     throw new Error("A Bridge nem adott teljes LIVE megbízás-visszaigazolást.");
-  return {state:"POSITION_OPENED",direction:analysis.direction,ticket:opened.ticket,volume:opened.volume,riskPercent:opened.riskPercent,signalId};
+  return {
+    state:layerDecision.layerNumber===1?"POSITION_OPENED":"LAYER_OPENED",
+    layerNumber:layerDecision.layerNumber,
+    openLayersBefore:managed.length,
+    direction:analysis.direction,ticket:opened.ticket,volume:opened.volume,
+    riskPercent:opened.riskPercent,signalId,layerDecision,
+  };
 }

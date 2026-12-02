@@ -19,6 +19,8 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Run XAUUSD paper-layer tests
         run: bun run test:paper
+      - name: Run XAUUSD live-layer policy tests (no orders)
+        run: bun run test:live-layer
       - name: Check TypeScript and production build
         run: bun run lint && bun run build
       - uses: actions/setup-python@v5
