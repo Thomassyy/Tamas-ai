@@ -37,7 +37,7 @@ class PaperSimulationTests(unittest.TestCase):
 
     def test_layered_entries_allow_second_through_fifth_position(self):
         positions = []
-        for _ in range(4):
+        for _ in range(5):
             result = simulate_xau_preflight(valid_snapshot(positions=positions))
             self.assertTrue(result["approved"])
             positions.append({"symbol": "XAUUSD", "risk_percent": 0.5})
