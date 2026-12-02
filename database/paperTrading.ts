@@ -124,7 +124,7 @@ export async function runPaperTradingCycle(candles:Candle[]) {
     }
     const stillOpen=await client.query("SELECT direction,entry_price,risk_percent FROM paper_trades WHERE owner_id=$1 AND status='OPEN' ORDER BY entry_time ASC FOR UPDATE",[ownerId]);
     const openPositions=stillOpen.rows.map((row:{direction:string;entry_price:string|number;risk_percent:string|number})=>({
-      direction:row.direction,entryPrice:Number(row.entry_price),riskPercent:Number(row.risk_percent)
+      direction:row.direction as "BUY"|"SELL",entryPrice:Number(row.entry_price),riskPercent:Number(row.risk_percent)
     }));
     const layerDecision=a.direction?evaluatePaperLayerEntry({
       direction:a.direction,price:a.last.close,atr:a.a,openPositions,
