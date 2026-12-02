@@ -17,8 +17,10 @@ function getSignal(candles:Candle[]) {
   if(candles.length<55) return null;
   const values=candles.map(c=>c.close), last=candles[candles.length-1], prev=candles[candles.length-2];
   let gains=0, losses=0;
-  for(let i=values.length-14;i<values.length;i++){const d=values[i]-values[i-1];gains+=Math.max(0,d);losses+=Math.max(0,-d);}
-  const rsi=losses===0?(gains?100:50):100-100/(1+gains/losses);
+  for(let i=1;i<=14;i++){const d=values[i]-values[i-1];if(d>=0)gains+=d;else losses-=d;}
+  let avgGain=gains/14, avgLoss=losses/14;
+  for(let i=15;i<values.length;i++){const d=values[i]-values[i-1];avgGain=(avgGain*13+Math.max(0,d))/14;avgLoss=(avgLoss*13+Math.max(0,-d))/14;}
+  const rsi=avgLoss===0?(avgGain===0?50:100):100-100/(1+avgGain/avgLoss);
   const ranges=candles.slice(1).map((c,i)=>Math.max(c.high-c.low,Math.abs(c.high-candles[i].close),Math.abs(c.low-candles[i].close)));
   const atr=ranges.slice(-14).reduce((a,b)=>a+b,0)/14;
   if(!Number.isFinite(atr)||atr<=0) return null;
@@ -42,7 +44,7 @@ export function XauPaperTradingPanel() {
   const lastCandleRef=useRef(initial.lastCandle);
   const positionsRef=useRef(positions); positionsRef.current=positions;
 
-  useEffect(()=>{localStorage.setItem(KEY,JSON.stringify({positions,lastCandle:lastCandleRef.current}));},[positions,pending]);
+  useEffect(()=>{localStorage.setItem(KEY,JSON.stringify({positions,lastCandle:lastCandleRef.current}));},[positions]);
   useEffect(()=>{
     if(!enabled)return;
     let stopped=false, busy=false;
@@ -119,7 +121,7 @@ export function XauPaperTradingPanel() {
     {error&&<p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{error}</p>}
     <div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead><tr className="border-b text-slate-500"><th className="py-2">Állapot</th><th>Irány</th><th>Réteg</th><th>Lot</th><th>Belépő</th><th>Stop Loss</th><th>Take Profit</th><th>Eredmény</th></tr></thead><tbody>
       {positions.slice().reverse().slice(0,30).map(p=><tr key={p.id} className="border-b border-slate-100 dark:border-slate-800"><td className="py-2">{p.status==="OPEN"?"NYITVA":p.reason}</td><td className={p.direction==="BUY"?"text-emerald-600":"text-rose-600"}>{p.direction}</td><td>L{p.layer}</td><td>{p.volume.toFixed(2)}</td><td>{fmt(p.entry)}</td><td>{fmt(p.sl)}</td><td>{fmt(p.tp)}</td><td>{p.status==="OPEN"?"—":fmt(p.pnl??0)}</td></tr>)}
-    </tbody></table>{!positions.length&&!pending.length&&<p className="py-5 text-center text-xs text-slate-500">Még nincs szimulált ügylet.</p>}</div>
+    </tbody></table>{!positions.length&&<p className="py-5 text-center text-xs text-slate-500">Még nincs szimulált ügylet.</p>}</div>
     <p className="text-[11px] text-slate-500">Kísérleti EMA20/EMA50 + RSI14 + kitörési jelzés. A további rétegek csak azonos irányban, a legutóbbi kedvező belépőtől legalább 1 ATR elmozdulás után nyílhatnak; ellenirányú hedge és lotduplázás nincs. A P/L becsült pontérték, nem számlapénz; jutalék, swap, csúszás és valódi brókeres kockázatméretezés nincs modellezve. Ez nem bizonyított stratégia. Kizárólag READ_ONLY piaci adatot olvas; valódi MT5-megbízást nem küld.</p>
   </section>;
 }
