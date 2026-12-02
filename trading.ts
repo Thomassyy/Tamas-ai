@@ -122,7 +122,7 @@ export interface VantageReadinessResponse {
     requireStopLoss: boolean;
     autoSelectTakeProfit: boolean;
     minRiskReward: number;
-    maxPositionCountLimit: null;
+    maxPositionCountLimit: number;
     maxRiskPerTradePercent: number;
     maxTotalOpenRiskPercent: number;
     maxDailyLossPercent: number;
