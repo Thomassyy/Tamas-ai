@@ -171,9 +171,10 @@ function checkMt5LiveSecurityGate() {
     }
   }
 
-  // A jelenlegi Python Bridge kizárólag GET/READ_ONLY végpontokat biztosít.
-  // Ezért semmilyen környezeti változóval nem engedélyezhet valódi megbízásokat.
-  const liveSafetyGatePassed = false;
+  const liveExecutionEnabled =
+    (process.env.VANTAGE_MT5_LIVE_EXECUTION_ENABLED ?? "").trim().toLowerCase() === "true";
+  const liveSafetyGatePassed =
+    bridgeUrlValid && bridgeTokenConfigured && autotradeReadyFlag && liveExecutionEnabled;
 
   return {
     bridgeUrlConfigured,
@@ -430,15 +431,47 @@ function validateOrderServerSide(params: {
 }
 
 async function executeMt5BridgeOrder(
-  _action: "open" | "close",
-  _payload: Record<string, unknown>,
-  _autonomousEnabled: boolean
+  action: "open" | "close",
+  payload: Record<string, unknown>,
+  autonomousEnabled: boolean
 ): Promise<{ executed: boolean; status: string; bridgeResponse?: unknown }> {
-  return {
-    executed: false,
-    status:
-      "A csatlakoztatott MT5 Bridge jelenleg csak olvasási módú (árfolyam, számla és nyitott pozíciók). Valódi megbízás nyitása vagy zárása biztonsági okból le van tiltva.",
-  };
+  if (!autonomousEnabled) {
+    return { executed: false, status: "Az önálló kereskedési mód nincs bekapcsolva." };
+  }
+  const gate = checkMt5LiveSecurityGate();
+  if (!gate.liveSafetyGatePassed) {
+    return { executed: false, status: "Az éles végrehajtási biztonsági kapu nincs teljesítve." };
+  }
+  try {
+    const response = await fetch(`${gate.safeBridgeUrl}/trade/${action}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${(process.env.VANTAGE_MT5_BRIDGE_TOKEN ?? "").trim()}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+      redirect: "error",
+    });
+    const data = await response.json().catch(() => ({})) as Record<string, unknown>;
+    if (!response.ok) {
+      return {
+        executed: false,
+        status: String(data.detail ?? data.error ?? `Az MT5 Bridge hibát jelzett (HTTP ${response.status}).`),
+        bridgeResponse: data,
+      };
+    }
+    return {
+      executed: data.executed === true,
+      status: String(data.status ?? (data.executed === true ? "MT5 visszaigazolta a megbízást." : "Az MT5 nem hajtotta végre a megbízást.")),
+      bridgeResponse: data,
+    };
+  } catch (error) {
+    return {
+      executed: false,
+      status: error instanceof Error ? error.message : "Az MT5 Bridge nem érhető el.",
+    };
+  }
 }
 
 const TAMAS_AI_TOOLS: FunctionDeclaration[] = [
