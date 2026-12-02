@@ -244,7 +244,7 @@ export function TradingWorkspace({
     setMt5Error(null);
     try {
       const readJson = async (url: string) => {
-        const response = await fetch(url, { cache: "no-store" });
+        const response = await fetch(url, { credentials: "include", cache: "no-store" });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) {
           throw new Error(data.error || `MT5 adatlekérési hiba (HTTP ${response.status}).`);
