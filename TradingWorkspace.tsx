@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { EquityChart } from "./EquityChart";
 import { XauM1Analyzer } from "./XauM1Analyzer";
+import { XauPaperTradingPanel } from "./XauPaperTradingPanel";
 import type { ClientActionPayload } from "./App";
 import {
   IMMUTABLE_MAX_DAILY_LOSS,
@@ -1186,6 +1187,7 @@ export function TradingWorkspace({
 
         {/* TAB: AUTONOMOUS AI AGENT */}
         {subTab === "autonomous" && (
+          <XauPaperTradingPanel />
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-7 space-y-5">
               {/* Autonomous mode control & MT5 security gate */}
