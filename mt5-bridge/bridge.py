@@ -57,10 +57,14 @@ def calculate_daily_risk(account: Any, positions: Any) -> dict[str, float]:
         for p in positions
     )
     balance = float(account.balance)
+    if not all(math.isfinite(value) for value in (realized, floating, balance)):
+        raise HTTPException(status_code=503, detail="Non-finite MT5 balance or P/L; daily risk unavailable")
     day_start_balance = balance - realized
     if not math.isfinite(day_start_balance) or day_start_balance <= 0:
         raise HTTPException(status_code=503, detail="Invalid start-of-day balance; daily risk unavailable")
     daily_total = realized + floating
+    if not math.isfinite(daily_total):
+        raise HTTPException(status_code=503, detail="Non-finite daily P/L; daily risk unavailable")
     return {
         "realizedPnl": realized,
         "floatingPnl": floating,
@@ -178,8 +182,9 @@ def risk_state(authorization: str | None = Header(default=None)):
         daily = calculate_daily_risk(account, positions)
         daily_net = daily["dailyNetPnl"]
         balance = float(account.balance)
-        if balance <= 0:
-            raise HTTPException(status_code=503, detail="Invalid account balance; risk snapshot unavailable")
+        equity = float(account.equity)
+        if not math.isfinite(balance) or balance <= 0 or not math.isfinite(equity) or equity <= 0:
+            raise HTTPException(status_code=503, detail="Invalid account balance or equity; risk snapshot unavailable")
 
         position_rows = []
         total_open_risk = 0.0
@@ -195,11 +200,16 @@ def risk_state(authorization: str | None = Header(default=None)):
             else:
                 order_type = mt5.ORDER_TYPE_BUY if position.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_SELL
                 risk_amount = mt5.order_calc_profit(order_type, symbol, volume, entry, stop)
-                if risk_amount is None:
+                if risk_amount is None or not math.isfinite(float(risk_amount)):
                     risk_complete = False
+                    risk_amount = None
                 else:
                     risk_amount = max(0.0, -float(risk_amount))
                     total_open_risk += risk_amount
+                    if not math.isfinite(total_open_risk):
+                        risk_complete = False
+                        total_open_risk = 0.0
+                        risk_amount = None
             position_rows.append({
                 "ticket": int(position.ticket), "symbol": symbol, "type": int(position.type),
                 "volume": volume, "entry": entry, "stopLoss": stop,
@@ -213,7 +223,7 @@ def risk_state(authorization: str | None = Header(default=None)):
             "source": "MT5_ACCOUNT_AND_HISTORY",
             "accountCurrency": str(account.currency),
             "balance": balance,
-            "equity": float(account.equity),
+            "equity": equity,
             "dailyNetPnl": daily_net,
             "dailyRealizedPnl": daily["realizedPnl"],
             "floatingPnl": daily["floatingPnl"],
