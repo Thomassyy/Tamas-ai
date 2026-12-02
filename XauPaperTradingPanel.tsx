@@ -36,7 +36,6 @@ export function XauPaperTradingPanel() {
   const initial=useRef<Saved>(loadSaved()).current;
   const [enabled,setEnabled]=useState(false);
   const [positions,setPositions]=useState<Position[]>(initial.positions);
-  const [pending]=useState<never[]>([]);
   const [tick,setTick]=useState<{bid:number;ask:number;age:number}|null>(null);
   const [signal,setSignal]=useState<ReturnType<typeof getSignal>>(null);
   const [error,setError]=useState("");
@@ -84,7 +83,7 @@ export function XauPaperTradingPanel() {
               direction:analysis.direction,
               price:analysis.direction==="BUY"?ask:bid,
               atr:analysis.atr,
-              openPositions:latestOpen.map(p=>({direction:p.direction,entryPrice:p.entryPrice??p.entry,riskPercent:1})),
+              openPositions:latestOpen.map(p=>({direction:p.direction,entryPrice:p.entry,riskPercent:1})),
               maxPositions:5,
               maxTotalRiskPercent:5,
               riskPerTradePercent:1,
