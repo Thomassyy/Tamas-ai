@@ -85,7 +85,7 @@ export function XauPaperTradingPanel() {
           for(const order of triggered){
             const entry=order.direction==="BUY"?ask:bid, distance=order.atr*1.5;
             newPositions.push({id:order.id,direction:order.direction,entry,sl:order.direction==="BUY"?entry-distance:entry+distance,tp:order.direction==="BUY"?entry+distance*2:entry-distance*2,volume:order.volume,layer:order.layer,signal:order.signal,status:"OPEN"});
-            if(order.layer<3){
+            if(order.layer<4){
               const nextDirection:Direction=order.direction==="BUY"?"SELL":"BUY";
               const gap=order.atr;
               nextPending.push({id:order.signal+"-L"+(order.layer+1),direction:nextDirection,entry:entry+(nextDirection==="BUY"?gap:-gap),volume:order.volume*2,layer:order.layer+1,atr:order.atr,signal:order.signal});
@@ -98,7 +98,7 @@ export function XauPaperTradingPanel() {
           lastCandleRef.current=analysis.time;
           const hasSignal=analysis.direction && !positionsRef.current.some(p=>p.signal===String(analysis.time)) && !pendingRef.current.some(p=>p.signal===String(analysis.time));
           const openCount=positionsRef.current.filter(p=>p.status==="OPEN").length;
-          if(hasSignal&&openCount<3&&pendingRef.current.length===0){
+          if(hasSignal&&openCount<4&&pendingRef.current.length===0){
             const direction=analysis.direction as Direction, entry=direction==="BUY"?ask:bid, distance=analysis.atr*1.5, signalId=String(analysis.time);
             const first:Position={id:signalId+"-L1",direction,entry,sl:direction==="BUY"?entry-distance:entry+distance,tp:direction==="BUY"?entry+distance*2:entry-distance*2,volume:0.01,layer:1,signal:signalId,status:"OPEN"};
             const hedgeDirection:Direction=direction==="BUY"?"SELL":"BUY";
@@ -123,13 +123,13 @@ export function XauPaperTradingPanel() {
       <div className="flex items-center gap-3"><Bot className="w-7 h-7 text-blue-600"/><div><h3 className="font-semibold">TAMÁS AI · XAUUSD rétegzett PAPER robot</h3><p className="text-xs text-slate-500">Többszintű BUY/SELL szimuláció · valódi MT5-megbízás nélkül</p></div></div>
       <div className="flex gap-2"><button type="button" onClick={()=>setEnabled(x=>!x)} className="rounded-xl px-4 py-2 text-xs font-semibold bg-blue-600 text-white">{enabled?<><Pause className="inline w-4 h-4"/> Szünet</>:<><Play className="inline w-4 h-4"/> PAPER indítása</>}</button><button type="button" disabled={enabled} onClick={reset} className="rounded-xl border px-3 py-2 text-xs disabled:opacity-40"><Trash2 className="inline w-4 h-4"/> Törlés</button></div>
     </div>
-    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">{[["BID / ASK",tick?fmt(tick.bid)+" / "+fmt(tick.ask):"—"],["Nyitott pozíció",open.length+" / 3"],["Függő megbízás",pending.length],["Lezárt P/L",(realized>=0?"+":"")+fmt(realized)],["Lebegő P/L",(floating>=0?"+":"")+fmt(floating)]].map(([a,b])=><div key={a} className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3"><p className="text-[11px] text-slate-500">{a}</p><p className="font-mono font-semibold">{b}</p></div>)}</div>
-    <div className="flex flex-wrap gap-4 text-xs"><span><ShieldCheck className="inline w-4 h-4 text-emerald-600"/> Legfeljebb 3 nyitott szimulált réteg · 0.01 / 0.02 / 0.04 virtuális lot</span><span>Jelzés: <b>{signal?.direction??"VÁRAKOZÁS"}</b> · RSI {signal?signal.rsi.toFixed(1):"—"}</span><span>Adatkor: {tick?tick.age.toFixed(1)+" mp":"—"}</span></div>
+    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">{[["BID / ASK",tick?fmt(tick.bid)+" / "+fmt(tick.ask):"—"],["Nyitott pozíció",open.length+" / 4"],["Függő megbízás",pending.length],["Lezárt P/L",(realized>=0?"+":"")+fmt(realized)],["Lebegő P/L",(floating>=0?"+":"")+fmt(floating)]].map(([a,b])=><div key={a} className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3"><p className="text-[11px] text-slate-500">{a}</p><p className="font-mono font-semibold">{b}</p></div>)}</div>
+    <div className="flex flex-wrap gap-4 text-xs"><span><ShieldCheck className="inline w-4 h-4 text-emerald-600"/> Legfeljebb 4 nyitott szimulált réteg · 0.01 / 0.02 / 0.04 / 0.08 virtuális lot</span><span>Jelzés: <b>{signal?.direction??"VÁRAKOZÁS"}</b> · RSI {signal?signal.rsi.toFixed(1):"—"}</span><span>Adatkor: {tick?tick.age.toFixed(1)+" mp":"—"}</span></div>
     {error&&<p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{error}</p>}
     <div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead><tr className="border-b text-slate-500"><th className="py-2">Állapot</th><th>Irány</th><th>Réteg</th><th>Lot</th><th>Belépő</th><th>Stop Loss</th><th>Take Profit</th><th>Eredmény</th></tr></thead><tbody>
       {positions.slice().reverse().slice(0,30).map(p=><tr key={p.id} className="border-b border-slate-100 dark:border-slate-800"><td className="py-2">{p.status==="OPEN"?"NYITVA":p.reason}</td><td className={p.direction==="BUY"?"text-emerald-600":"text-rose-600"}>{p.direction}</td><td>L{p.layer}</td><td>{p.volume.toFixed(2)}</td><td>{fmt(p.entry)}</td><td>{fmt(p.sl)}</td><td>{fmt(p.tp)}</td><td>{p.status==="OPEN"?"—":fmt(p.pnl??0)}</td></tr>)}
       {pending.map(o=><tr key={o.id} className="border-b border-amber-100 text-amber-700"><td className="py-2">FÜGGŐ</td><td>{o.direction} STOP</td><td>L{o.layer}</td><td>{o.volume.toFixed(2)}</td><td>{fmt(o.entry)}</td><td>—</td><td>—</td><td>Várakozik</td></tr>)}
     </tbody></table>{!positions.length&&!pending.length&&<p className="py-5 text-center text-xs text-slate-500">Még nincs szimulált ügylet.</p>}</div>
-    <p className="text-[11px] text-slate-500">Kísérleti EMA20/EMA50 + RSI14 + kitörési jelzés. A második és harmadik réteg ellenirányú függő megbízásként szimulálódik. A P/L becsült pontérték, nem számlapénz; jutalék, swap, csúszás és valódi brókeres kockázatméretezés nincs modellezve. Ez nem bizonyított stratégia. Kizárólag READ_ONLY piaci adatot olvas; valódi MT5-megbízást nem küld.</p>
+    <p className="text-[11px] text-slate-500">Kísérleti EMA20/EMA50 + RSI14 + kitörési jelzés. A 2–4. réteg az előző réteghez képest ellenirányú függő STOP-megbízásként szimulálódik. A P/L becsült pontérték, nem számlapénz; jutalék, swap, csúszás és valódi brókeres kockázatméretezés nincs modellezve. Ez nem bizonyított stratégia. Kizárólag READ_ONLY piaci adatot olvas; valódi MT5-megbízást nem küld.</p>
   </section>;
 }
