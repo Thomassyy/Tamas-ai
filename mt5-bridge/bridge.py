@@ -303,11 +303,12 @@ def risk_state(authorization: str | None = Header(default=None)):
                 risk_amount = None
             else:
                 raw_risk = mt5.order_calc_profit(pending_side, symbol, volume, entry, stop)
-                if raw_risk is None or not math.isfinite(float(raw_risk)):
+                if raw_risk is None or not math.isfinite(float(raw_risk)) or float(raw_risk) >= 0:
+                    # A pending order must have an adverse stop that produces a loss at its entry.
                     risk_complete = False
                     risk_amount = None
                 else:
-                    risk_amount = max(0.0, -float(raw_risk))
+                    risk_amount = abs(float(raw_risk))
             if risk_amount is None:
                 risk_complete = False
             else:
@@ -572,9 +573,9 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             pending_loss = mt5.order_calc_profit(
                 pending_side, order.symbol, pending_volume, float(order.price_open), float(order.sl)
             )
-            if pending_loss is None or not math.isfinite(float(pending_loss)):
-                raise HTTPException(status_code=503, detail="Függő megbízás kockázata nem számítható.")
-            total_loss += max(0.0, -float(pending_loss))
+            if pending_loss is None or not math.isfinite(float(pending_loss)) or float(pending_loss) >= 0:
+                raise HTTPException(status_code=503, detail="Függő megbízás kockázata nem érvényes vagy nem veszteség az SL-nél.")
+            total_loss += abs(float(pending_loss))
             if not math.isfinite(total_loss):
                 raise HTTPException(status_code=503, detail="A függő megbízások összesített kockázata hibás.")
         if new_loss is None or abs(float(new_loss)) > budget * 1.001 or (total_loss + abs(float(new_loss))) / float(account.balance) * 100 > 5:
