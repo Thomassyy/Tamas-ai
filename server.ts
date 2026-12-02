@@ -588,7 +588,11 @@ async function fetchXauMarketSnapshot(): Promise<Record<string, unknown>> {
   if (!tickResponse.ok) throw new Error(`MT5 XAUUSD tick HTTP ${tickResponse.status}`);
   if (!candlesResponse.ok) throw new Error(`MT5 XAUUSD M1 gyertyák HTTP ${candlesResponse.status}`);
   const tickPayload = await tickResponse.json() as {
-    mode?: string; tick?: { bid?: number; ask?: number; time?: number; time_msc?: number };
+    mode?: string;
+    tickTime?: string | null;
+    ageSeconds?: number | null;
+    bidAskValid?: boolean;
+    tick?: { bid?: number; ask?: number; time?: number; time_msc?: number };
   };
   const candlePayload = await candlesResponse.json() as {
     mode?: string; closedCandlesOnly?: boolean; candles?: {
@@ -601,12 +605,24 @@ async function fetchXauMarketSnapshot(): Promise<Record<string, unknown>> {
   }
   const bid = Number(tickPayload.tick?.bid);
   const ask = Number(tickPayload.tick?.ask);
-  const tickTime = Number(tickPayload.tick?.time);
+  const tickTimeSeconds = Number(tickPayload.tick?.time);
+  const reportedAgeSeconds = Number(tickPayload.ageSeconds);
+  const parsedTickTime = tickPayload.tickTime ? Date.parse(tickPayload.tickTime) : NaN;
+  const tickAgeSeconds = Number.isFinite(reportedAgeSeconds)
+    ? reportedAgeSeconds
+    : Number.isFinite(parsedTickTime)
+      ? (Date.now() - parsedTickTime) / 1000
+      : Number.isFinite(tickTimeSeconds) && tickTimeSeconds > 0
+        ? Date.now() / 1000 - tickTimeSeconds
+        : NaN;
   if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid ||
-      !Number.isFinite(tickTime) || tickTime <= 0 ||
-      Math.abs(Date.now() / 1000 - tickTime) > 90) {
+      tickPayload.bidAskValid === false ||
+      !Number.isFinite(tickAgeSeconds) || tickAgeSeconds < 0 || tickAgeSeconds > 90) {
     throw new Error("Az XAUUSD tick hiányos vagy 90 másodpercnél régebbi.");
   }
+  const tickTimeIso = Number.isFinite(parsedTickTime)
+    ? new Date(parsedTickTime).toISOString()
+    : new Date(tickTimeSeconds * 1000).toISOString();
   const candles = candlePayload.candles.map((c) => ({
     time: Number(c.time), timeIso: String(c.timeIso ?? ""),
     open: Number(c.open), high: Number(c.high), low: Number(c.low), close: Number(c.close),
@@ -649,7 +665,8 @@ async function fetchXauMarketSnapshot(): Promise<Record<string, unknown>> {
     mode: "READ_ONLY",
     source: "Vantage MT5 Bridge",
     checkedAt: new Date().toISOString(),
-    tickTime: new Date(tickTime * 1000).toISOString(),
+    tickTime: tickTimeIso,
+    tickAgeSeconds: Number(tickAgeSeconds.toFixed(3)),
     bid, ask, spread: Number((ask - bid).toFixed(3)),
     indicators: {
       rsi14: Number(rsi.toFixed(2)),
