@@ -15,7 +15,7 @@ const isProduction = process.env.NODE_ENV === "production";
 
 const IMMUTABLE_TRADING_RULES = Object.freeze({
   symbol: "XAUUSD",
-  maxPositionCountLimit: 1,
+  maxPositionCountLimit: 5,
   maxRiskPerTradePercent: 1,
   maxTotalOpenRiskPercent: 5,
   maxDailyLossPercent: 5,
@@ -275,6 +275,7 @@ function validateOrderServerSide(params: {
   const signalId = typeof params.signalId === "string" ? params.signalId.trim() : "";
   const openPositions = Array.isArray(params.openPositions) ? params.openPositions : [];
   const openPositionCountOk = openPositions.length <= 50;
+  const xauPositionLimitOk = openPositions.length < IMMUTABLE_TRADING_RULES.maxPositionCountLimit;
   const openPositionRiskDataOk = openPositionCountOk && openPositions.every((p) => {
     const value = p?.riskPercent;
     return typeof value === "number" && Number.isFinite(value) && value > 0 &&
@@ -323,6 +324,12 @@ function validateOrderServerSide(params: {
     Number.isFinite(riskPercent) &&
     riskPercent > 0 &&
     riskPercent <= IMMUTABLE_TRADING_RULES.maxRiskPerTradePercent;
+  checks.push({
+    name: "XAUUSD pozíciólimit (max. 5)",
+    passed: xauPositionLimitOk,
+    message: xauPositionLimitOk ? `Új réteg engedélyezhető: ${openPositions.length}/${IMMUTABLE_TRADING_RULES.maxPositionCountLimit} nyitott pozíció.` : `Elérte az ${IMMUTABLE_TRADING_RULES.maxPositionCountLimit} nyitott XAUUSD pozíció korlátját.`,
+  });
+
   checks.push({
     name: "Egy pozíció kockázata (max. 1%)",
     passed: singleRiskOk,
