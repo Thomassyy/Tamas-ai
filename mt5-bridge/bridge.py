@@ -58,7 +58,10 @@ def serial(value: Any) -> Any:
 def calculate_daily_risk(account: Any, positions: Any) -> dict[str, float]:
     """Today's realized and floating P/L, based on UTC MT5 history boundaries."""
     now_utc = datetime.now(timezone.utc)
-    day_start_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    # Vantage trading day follows its server clock (GMT+2/GMT+3), not UTC midnight.
+    server_offset = mt5_server_utc_offset(now_utc)
+    server_now = now_utc + server_offset
+    day_start_utc = server_now.replace(hour=0, minute=0, second=0, microsecond=0) - server_offset
     deals = mt5.history_deals_get(day_start_utc, now_utc)
     if deals is None:
         code, message = mt5.last_error()
@@ -219,7 +222,8 @@ def risk_state(authorization: str | None = Header(default=None)):
     try:
         account = mt5.account_info()
         positions = mt5.positions_get()
-        if account is None or positions is None:
+        pending_orders = mt5.orders_get()
+        if account is None or positions is None or pending_orders is None:
             code, message = mt5.last_error()
             raise HTTPException(status_code=503, detail=f"MT5 risk data unavailable: {code} {message}")
 
@@ -262,6 +266,52 @@ def risk_state(authorization: str | None = Header(default=None)):
                 "riskPercent": (risk_amount / balance * 100.0) if risk_amount is not None else None,
             })
 
+        pending_rows = []
+        buy_pending_types = {
+            getattr(mt5, "ORDER_TYPE_BUY_LIMIT", -1001),
+            getattr(mt5, "ORDER_TYPE_BUY_STOP", -1002),
+            getattr(mt5, "ORDER_TYPE_BUY_STOP_LIMIT", -1003),
+        }
+        sell_pending_types = {
+            getattr(mt5, "ORDER_TYPE_SELL_LIMIT", -1004),
+            getattr(mt5, "ORDER_TYPE_SELL_STOP", -1005),
+            getattr(mt5, "ORDER_TYPE_SELL_STOP_LIMIT", -1006),
+        }
+        for order in pending_orders:
+            symbol = str(order.symbol)
+            volume = float(order.volume_current or order.volume_initial)
+            entry = float(order.price_open)
+            stop = float(order.sl or 0.0)
+            order_type = int(order.type)
+            if stop <= 0 or volume <= 0 or not math.isfinite(volume):
+                risk_complete = False
+                risk_amount = None
+            elif order_type in buy_pending_types:
+                raw_risk = mt5.order_calc_profit(mt5.ORDER_TYPE_BUY, symbol, volume, entry, stop)
+                risk_amount = max(0.0, -float(raw_risk)) if raw_risk is not None and math.isfinite(float(raw_risk)) else None
+            elif order_type in sell_pending_types:
+                raw_risk = mt5.order_calc_profit(mt5.ORDER_TYPE_SELL, symbol, volume, entry, stop)
+                risk_amount = max(0.0, -float(raw_risk)) if raw_risk is not None and math.isfinite(float(raw_risk)) else None
+            else:
+                risk_complete = False
+                risk_amount = None
+            if risk_amount is None:
+                risk_complete = False
+            else:
+                total_open_risk += risk_amount
+                if not math.isfinite(total_open_risk):
+                    risk_complete = False
+                    total_open_risk = 0.0
+                    risk_amount = None
+            pending_rows.append({
+                "ticket": int(order.ticket), "symbol": symbol, "type": order_type,
+                "volume": volume, "entry": entry, "stopLoss": stop,
+                "magic": int(getattr(order, "magic", 0) or 0),
+                "comment": str(getattr(order, "comment", "") or ""),
+                "riskAmount": risk_amount,
+                "riskPercent": (risk_amount / balance * 100.0) if risk_amount is not None else None,
+            })
+
         return {
             "mode": "READ_ONLY",
             "source": "MT5_ACCOUNT_AND_HISTORY",
@@ -278,6 +328,9 @@ def risk_state(authorization: str | None = Header(default=None)):
             "riskComplete": risk_complete,
             "positions": position_rows,
             "positionCount": len(position_rows),
+            "pendingOrders": pending_rows,
+            "pendingOrderCount": len(pending_rows),
+            "xauExposureCount": sum(1 for item in position_rows if item["symbol"].upper() == "XAUUSD") + sum(1 for item in pending_rows if item["symbol"].upper() == "XAUUSD"),
             "checkedAt": datetime.now(timezone.utc).isoformat(),
         }
     finally:
@@ -377,16 +430,20 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         if not (0 < risk_pct <= 1 and 0 < sl < float("inf") and 0 < tp < float("inf")):
             raise HTTPException(status_code=400, detail="Érvénytelen SL/TP/kockázat; max. 1% engedélyezett.")
         all_positions = mt5.positions_get()
-        if all_positions is None or not math.isfinite(float(account.balance)) or float(account.balance) <= 0:
-            raise HTTPException(status_code=503, detail="Nyitott pozíciók vagy egyenleg nem ellenőrizhető.")
-        if xau_position_limit_reached(all_positions, max_positions=5):
+        all_orders = mt5.orders_get()
+        if all_positions is None or all_orders is None or not math.isfinite(float(account.balance)) or float(account.balance) <= 0:
+            raise HTTPException(status_code=503, detail="Nyitott pozíciók, függő megbízások vagy egyenleg nem ellenőrizhető.")
+        if xau_exposure_limit_reached(all_positions, all_orders, max_positions=5):
             raise HTTPException(status_code=423, detail="Elérte az 5 nyitott XAUUSD pozícióra beállított biztonsági korlátot.")
         daily = calculate_daily_risk(account, all_positions)
         if daily["dailyLossPercent"] >= 5:
             raise HTTPException(status_code=423, detail="5%-os napi veszteséglimit elérve (a lebegő eredménnyel együtt).")
         positions = [p for p in all_positions if str(p.symbol).upper() == symbol]
-        if any(str(p.comment).endswith(signal[-20:]) for p in positions):
-            raise HTTPException(status_code=409, detail="Duplikált jelzés.")
+        if any(str(p.comment).endswith(signal[-20:]) for p in positions) or any(
+            str(o.symbol).upper() == symbol and str(getattr(o, "comment", "") or "").endswith(signal[-20:])
+            for o in all_orders
+        ):
+            raise HTTPException(status_code=409, detail="Duplikált jelzés pozícióban vagy függő megbízásban.")
         now_utc = datetime.now(timezone.utc)
         day_start_utc = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
         todays_deals = mt5.history_deals_get(day_start_utc, now_utc)
@@ -467,6 +524,35 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             total_loss += max(0, -float(loss))
             if not math.isfinite(total_loss):
                 raise HTTPException(status_code=503, detail="A meglévő pozíciók összesített kockázata hibás.")
+        buy_pending_types = {
+            getattr(mt5, "ORDER_TYPE_BUY_LIMIT", -1001),
+            getattr(mt5, "ORDER_TYPE_BUY_STOP", -1002),
+            getattr(mt5, "ORDER_TYPE_BUY_STOP_LIMIT", -1003),
+        }
+        sell_pending_types = {
+            getattr(mt5, "ORDER_TYPE_SELL_LIMIT", -1004),
+            getattr(mt5, "ORDER_TYPE_SELL_STOP", -1005),
+            getattr(mt5, "ORDER_TYPE_SELL_STOP_LIMIT", -1006),
+        }
+        for order in all_orders:
+            if not order.sl:
+                raise HTTPException(status_code=423, detail="Meglévő függő megbízás SL nélkül; új nyitás tiltva.")
+            pending_type = int(order.type)
+            if pending_type in buy_pending_types:
+                pending_side = mt5.ORDER_TYPE_BUY
+            elif pending_type in sell_pending_types:
+                pending_side = mt5.ORDER_TYPE_SELL
+            else:
+                raise HTTPException(status_code=503, detail="Ismeretlen függő megbízástípus; kockázat nem számítható.")
+            pending_loss = mt5.order_calc_profit(
+                pending_side, order.symbol, float(order.volume_current or order.volume_initial),
+                float(order.price_open), float(order.sl)
+            )
+            if pending_loss is None or not math.isfinite(float(pending_loss)):
+                raise HTTPException(status_code=503, detail="Függő megbízás kockázata nem számítható.")
+            total_loss += max(0.0, -float(pending_loss))
+            if not math.isfinite(total_loss):
+                raise HTTPException(status_code=503, detail="A függő megbízások összesített kockázata hibás.")
         if new_loss is None or abs(float(new_loss)) > budget * 1.001 or (total_loss + abs(float(new_loss))) / float(account.balance) * 100 > 5:
             raise HTTPException(status_code=423, detail="Az egyedi 1%-os vagy összesített 5%-os kockázati korlát sérülne.")
         required_margin = mt5.order_calc_margin(typ, symbol, volume, price)
