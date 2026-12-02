@@ -1386,7 +1386,7 @@ async function generateTextWithFreeFallback(
   request: Parameters<typeof ai.models.generateContent>[0]
 ) {
   // Free-tier text models only. No paid model is added as a fallback.
-  const freeModels = ["gemini-3.8-flash", "gemini-3.1-flash-lite"];
+  const freeModels = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
   let lastError: unknown;
 
   for (const model of freeModels) {
