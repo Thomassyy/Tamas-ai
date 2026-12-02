@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, Play, Pause, ShieldCheck, Trash2 } from "lucide-react";
+import { evaluatePaperLayerEntry } from "./paperLayerPolicy";
 
 type Candle = { time:number; open:number; high:number; low:number; close:number };
 type Direction = "BUY" | "SELL";
 type Position = { id:string; direction:Direction; entry:number; sl:number; tp:number; volume:number; layer:number; signal:string; status:"OPEN"|"CLOSED"; exit?:number; pnl?:number; reason?:string };
-type Pending = { id:string; direction:Direction; entry:number; volume:number; layer:number; atr:number; signal:string };
-type Saved = { positions:Position[]; pending:Pending[]; lastCandle:number };
+type Saved = { positions:Position[]; lastCandle:number };
 const KEY = "tamas-xau-paper-v2";
 const fmt = (n:number) => n.toFixed(2);
 function ema(values:number[], period:number) {
@@ -29,22 +29,21 @@ function getSignal(candles:Candle[]) {
 function loadSaved():Saved {
   try {
     const value=JSON.parse(localStorage.getItem(KEY)||"{}");
-    return {positions:Array.isArray(value.positions)?value.positions:[],pending:Array.isArray(value.pending)?value.pending:[],lastCandle:Number(value.lastCandle)||0};
-  } catch { return {positions:[],pending:[],lastCandle:0}; }
+    return {positions:Array.isArray(value.positions)?value.positions:[],lastCandle:Number(value.lastCandle)||0};
+  } catch { return {positions:[],lastCandle:0}; }
 }
 export function XauPaperTradingPanel() {
   const initial=useRef<Saved>(loadSaved()).current;
   const [enabled,setEnabled]=useState(false);
   const [positions,setPositions]=useState<Position[]>(initial.positions);
-  const [pending,setPending]=useState<Pending[]>(initial.pending);
+  const [pending]=useState<never[]>([]);
   const [tick,setTick]=useState<{bid:number;ask:number;age:number}|null>(null);
   const [signal,setSignal]=useState<ReturnType<typeof getSignal>>(null);
   const [error,setError]=useState("");
   const lastCandleRef=useRef(initial.lastCandle);
   const positionsRef=useRef(positions); positionsRef.current=positions;
-  const pendingRef=useRef(pending); pendingRef.current=pending;
 
-  useEffect(()=>{localStorage.setItem(KEY,JSON.stringify({positions,pending,lastCandle:lastCandleRef.current}));},[positions,pending]);
+  useEffect(()=>{localStorage.setItem(KEY,JSON.stringify({positions,lastCandle:lastCandleRef.current}));},[positions,pending]);
   useEffect(()=>{
     if(!enabled)return;
     let stopped=false, busy=false;
@@ -77,33 +76,26 @@ export function XauPaperTradingPanel() {
         });
         if(closed.some((p,i)=>p!==current[i]))setPositions(closed);
 
-        const triggered=pendingRef.current.filter(o=>o.direction==="BUY"?ask>=o.entry:bid<=o.entry);
-        if(triggered.length){
-          const remaining=pendingRef.current.filter(o=>!triggered.some(x=>x.id===o.id));
-          const newPositions:Position[]=[];
-          const nextPending=[...remaining];
-          for(const order of triggered){
-            const entry=order.direction==="BUY"?ask:bid, distance=order.atr*1.5;
-            newPositions.push({id:order.id,direction:order.direction,entry,sl:order.direction==="BUY"?entry-distance:entry+distance,tp:order.direction==="BUY"?entry+distance*2:entry-distance*2,volume:order.volume,layer:order.layer,signal:order.signal,status:"OPEN"});
-            if(order.layer<4){
-              const nextDirection:Direction=order.direction==="BUY"?"SELL":"BUY";
-              const gap=order.atr;
-              nextPending.push({id:order.signal+"-L"+(order.layer+1),direction:nextDirection,entry:entry+(nextDirection==="BUY"?gap:-gap),volume:order.volume*2,layer:order.layer+1,atr:order.atr,signal:order.signal});
-            }
-          }
-          setPositions(prev=>[...prev,...newPositions]);
-          setPending(nextPending);
-        }
         if(analysis.time>lastCandleRef.current){
           lastCandleRef.current=analysis.time;
-          const hasSignal=analysis.direction && !positionsRef.current.some(p=>p.signal===String(analysis.time)) && !pendingRef.current.some(p=>p.signal===String(analysis.time));
-          const openCount=positionsRef.current.filter(p=>p.status==="OPEN").length;
-          if(hasSignal&&openCount<4&&pendingRef.current.length===0){
-            const direction=analysis.direction as Direction, entry=direction==="BUY"?ask:bid, distance=analysis.atr*1.5, signalId=String(analysis.time);
-            const first:Position={id:signalId+"-L1",direction,entry,sl:direction==="BUY"?entry-distance:entry+distance,tp:direction==="BUY"?entry+distance*2:entry-distance*2,volume:0.01,layer:1,signal:signalId,status:"OPEN"};
-            const hedgeDirection:Direction=direction==="BUY"?"SELL":"BUY";
-            const hedge:Pending={id:signalId+"-L2",direction:hedgeDirection,entry:entry+(hedgeDirection==="BUY"?analysis.atr:-analysis.atr),volume:0.02,layer:2,atr:analysis.atr,signal:signalId};
-            setPositions(prev=>[...prev,first]); setPending(prev=>[...prev,hedge]);
+          const latestOpen=closed.filter(p=>p.status==="OPEN");
+          if(analysis.direction){
+            const decision=evaluatePaperLayerEntry({
+              direction:analysis.direction,
+              price:analysis.direction==="BUY"?ask:bid,
+              atr:analysis.atr,
+              openPositions:latestOpen.map(p=>({direction:p.direction,entryPrice:p.entryPrice??p.entry,riskPercent:1})),
+              maxPositions:5,
+              maxTotalRiskPercent:5,
+              riskPerTradePercent:1,
+            });
+            if(decision.allowed){
+              const direction=analysis.direction, entry=direction==="BUY"?ask:bid;
+              const distance=analysis.atr*1.5, signalId=String(analysis.time);
+              const layer=latestOpen.length+1;
+              const next:Position={id:signalId+"-L"+layer,direction,entry,sl:direction==="BUY"?entry-distance:entry+distance,tp:direction==="BUY"?entry+distance*2:entry-distance*2,volume:0.01,layer,signal:signalId,status:"OPEN"};
+              setPositions([...closed,next]);
+            }
           }
         }
       }catch(e){if(!stopped)setError(e instanceof Error?e.message:"Piaci adat hiba");}
@@ -117,19 +109,18 @@ export function XauPaperTradingPanel() {
   const closed=positions.filter(p=>p.status==="CLOSED");
   const realized=closed.reduce((s,p)=>s+(p.pnl??0),0);
   const floating=open.reduce((s,p)=>s+(tick?(p.direction==="BUY"?tick.bid-p.entry:p.entry-tick.ask)*p.volume*100:0),0);
-  const reset=()=>{setPositions([]);setPending([]);lastCandleRef.current=0;localStorage.removeItem(KEY);};
+  const reset=()=>{setPositions([]);lastCandleRef.current=0;localStorage.removeItem(KEY);};
   return <section className="lg:col-span-12 rounded-2xl border border-blue-200 dark:border-blue-900 bg-white dark:bg-slate-900 p-5 space-y-4">
     <div className="flex flex-wrap justify-between items-center gap-3">
       <div className="flex items-center gap-3"><Bot className="w-7 h-7 text-blue-600"/><div><h3 className="font-semibold">TAMÁS AI · XAUUSD rétegzett PAPER robot</h3><p className="text-xs text-slate-500">Többszintű BUY/SELL szimuláció · valódi MT5-megbízás nélkül</p></div></div>
       <div className="flex gap-2"><button type="button" onClick={()=>setEnabled(x=>!x)} className="rounded-xl px-4 py-2 text-xs font-semibold bg-blue-600 text-white">{enabled?<><Pause className="inline w-4 h-4"/> Szünet</>:<><Play className="inline w-4 h-4"/> PAPER indítása</>}</button><button type="button" disabled={enabled} onClick={reset} className="rounded-xl border px-3 py-2 text-xs disabled:opacity-40"><Trash2 className="inline w-4 h-4"/> Törlés</button></div>
     </div>
-    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">{[["BID / ASK",tick?fmt(tick.bid)+" / "+fmt(tick.ask):"—"],["Nyitott pozíció",open.length+" / 4"],["Függő megbízás",pending.length],["Lezárt P/L",(realized>=0?"+":"")+fmt(realized)],["Lebegő P/L",(floating>=0?"+":"")+fmt(floating)]].map(([a,b])=><div key={a} className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3"><p className="text-[11px] text-slate-500">{a}</p><p className="font-mono font-semibold">{b}</p></div>)}</div>
-    <div className="flex flex-wrap gap-4 text-xs"><span><ShieldCheck className="inline w-4 h-4 text-emerald-600"/> Legfeljebb 4 nyitott szimulált réteg · 0.01 / 0.02 / 0.04 / 0.08 virtuális lot</span><span>Jelzés: <b>{signal?.direction??"VÁRAKOZÁS"}</b> · RSI {signal?signal.rsi.toFixed(1):"—"}</span><span>Adatkor: {tick?tick.age.toFixed(1)+" mp":"—"}</span></div>
+    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">{[["BID / ASK",tick?fmt(tick.bid)+" / "+fmt(tick.ask):"—"],["Nyitott pozíció",open.length+" / 5"],["Következő réteg","1 ATR után"],["Lezárt P/L",(realized>=0?"+":"")+fmt(realized)],["Lebegő P/L",(floating>=0?"+":"")+fmt(floating)]].map(([a,b])=><div key={a} className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3"><p className="text-[11px] text-slate-500">{a}</p><p className="font-mono font-semibold">{b}</p></div>)}</div>
+    <div className="flex flex-wrap gap-4 text-xs"><span><ShieldCheck className="inline w-4 h-4 text-emerald-600"/> Legfeljebb 5 azonos irányú réteg · 1% kockázat/réteg · max. 5% összesített kockázat</span><span>Jelzés: <b>{signal?.direction??"VÁRAKOZÁS"}</b> · RSI {signal?signal.rsi.toFixed(1):"—"}</span><span>Adatkor: {tick?tick.age.toFixed(1)+" mp":"—"}</span></div>
     {error&&<p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{error}</p>}
     <div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead><tr className="border-b text-slate-500"><th className="py-2">Állapot</th><th>Irány</th><th>Réteg</th><th>Lot</th><th>Belépő</th><th>Stop Loss</th><th>Take Profit</th><th>Eredmény</th></tr></thead><tbody>
       {positions.slice().reverse().slice(0,30).map(p=><tr key={p.id} className="border-b border-slate-100 dark:border-slate-800"><td className="py-2">{p.status==="OPEN"?"NYITVA":p.reason}</td><td className={p.direction==="BUY"?"text-emerald-600":"text-rose-600"}>{p.direction}</td><td>L{p.layer}</td><td>{p.volume.toFixed(2)}</td><td>{fmt(p.entry)}</td><td>{fmt(p.sl)}</td><td>{fmt(p.tp)}</td><td>{p.status==="OPEN"?"—":fmt(p.pnl??0)}</td></tr>)}
-      {pending.map(o=><tr key={o.id} className="border-b border-amber-100 text-amber-700"><td className="py-2">FÜGGŐ</td><td>{o.direction} STOP</td><td>L{o.layer}</td><td>{o.volume.toFixed(2)}</td><td>{fmt(o.entry)}</td><td>—</td><td>—</td><td>Várakozik</td></tr>)}
     </tbody></table>{!positions.length&&!pending.length&&<p className="py-5 text-center text-xs text-slate-500">Még nincs szimulált ügylet.</p>}</div>
-    <p className="text-[11px] text-slate-500">Kísérleti EMA20/EMA50 + RSI14 + kitörési jelzés. A 2–4. réteg az előző réteghez képest ellenirányú függő STOP-megbízásként szimulálódik. A P/L becsült pontérték, nem számlapénz; jutalék, swap, csúszás és valódi brókeres kockázatméretezés nincs modellezve. Ez nem bizonyított stratégia. Kizárólag READ_ONLY piaci adatot olvas; valódi MT5-megbízást nem küld.</p>
+    <p className="text-[11px] text-slate-500">Kísérleti EMA20/EMA50 + RSI14 + kitörési jelzés. A további rétegek csak azonos irányban, a legutóbbi kedvező belépőtől legalább 1 ATR elmozdulás után nyílhatnak; ellenirányú hedge és lotduplázás nincs. A P/L becsült pontérték, nem számlapénz; jutalék, swap, csúszás és valódi brókeres kockázatméretezés nincs modellezve. Ez nem bizonyított stratégia. Kizárólag READ_ONLY piaci adatot olvas; valódi MT5-megbízást nem küld.</p>
   </section>;
 }
