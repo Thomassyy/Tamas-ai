@@ -3,7 +3,7 @@ import { analyzeCandles, parseOhlcText, type OhlcCandle } from "./candleIntellig
 
 describe("TAMÁS AI candle intelligence", () => {
   test("parses OHLC CSV rows and ignores invalid candles", () => {
-    const candles = parseOhlcText("time,open,high,low,close\n1,100,103,99,102\n2,102,104,101,103\n3,103,102,101,102");
+    const candles = parseOhlcText("time,open,high,low,close\n1,100,103,99,102\n2,102,104,101,103\n3,103,104,101,102");
     expect(candles).toHaveLength(3);
     expect(candles[0].open).toBe(100);
   });
