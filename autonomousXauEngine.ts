@@ -1,4 +1,4 @@
-import { evaluateLiveXauLayer, selectLiveLayerPositions } from "./liveLayerPolicy";
+import { evaluateLiveXauLayer } from "./liveLayerPolicy";
 
 type Candle = { time:number; open:number; high:number; low:number; close:number };
 type Position = { ticket?:number; symbol?:string; type?:number; entry?:number; riskPercent?:number|null; magic?:number; comment?:string };
@@ -151,7 +151,7 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
 
   // BUY and SELL baskets are independent. An opposite-side signal opens a
   // hedge basket instead of closing or blocking the existing side.
-  const sideManaged=selectLiveLayerPositions(managed.map(p=>({\n    direction:(p.type===0?"BUY":"SELL") as "BUY"|"SELL",\n    entryPrice:Number(p.entry),\n    riskPercent:Number(p.riskPercent),\n  })),analysis.direction).map(position=>managed.find(p=>p.entry===position.entryPrice && (p.type===0?"BUY":"SELL")===position.direction)!).filter(Boolean);
+  const sideManaged=managed.filter(p=>(p.type===0?"BUY":"SELL")===analysis.direction);
   const layerPositions=sideManaged.map(p=>({
     direction:(p.type===0?"BUY":"SELL") as "BUY"|"SELL",
     entryPrice:Number(p.entry),
