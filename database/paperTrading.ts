@@ -141,15 +141,18 @@ export async function runPaperTradingCycle(candles:Candle[]) {
       CREATE INDEX IF NOT EXISTS paper_learning_audit_owner_created_idx
         ON paper_learning_audit(owner_id, created_at DESC);
     `);
-    // Upgrade existing Render databases so time-based exits are represented honestly.
-    await client.query(`DO $ BEGIN
-      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='paper_trades'::regclass AND conname='paper_trades_outcome_check' AND pg_get_constraintdef(oid) NOT LIKE '%TIME%') THEN
-        ALTER TABLE paper_trades DROP CONSTRAINT paper_trades_outcome_check;
-      END IF;
-      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='paper_trades'::regclass AND conname='paper_trades_outcome_check') THEN
-        ALTER TABLE paper_trades ADD CONSTRAINT paper_trades_outcome_check CHECK (outcome IN ('SL','TP','TIME'));
-      END IF;
-    END $;`);
+    // Upgrade existing Render databases with separate parameter-free DDL statements.
+    const outcomeConstraint = await client.query(
+      "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='paper_trades'::regclass AND conname='paper_trades_outcome_check'"
+    );
+    const hasTimeOutcome = outcomeConstraint.rows.length > 0 &&
+      String(outcomeConstraint.rows[0].definition ?? "").includes("TIME");
+    if (outcomeConstraint.rows.length > 0 && !hasTimeOutcome) {
+      await client.query("ALTER TABLE paper_trades DROP CONSTRAINT paper_trades_outcome_check");
+    }
+    if (!hasTimeOutcome) {
+      await client.query("ALTER TABLE paper_trades ADD CONSTRAINT paper_trades_outcome_check CHECK (outcome IN ('SL','TP','TIME'))");
+    }
     await client.query("INSERT INTO app_users(owner_id) VALUES($1) ON CONFLICT DO NOTHING",[ownerId]);
     const opened=await client.query("SELECT * FROM paper_trades WHERE owner_id=$1 AND status='OPEN' AND strategy_version=$2 FOR UPDATE",[ownerId,strategyVersion]);
     const closedIds:string[]=[];
