@@ -71,6 +71,6 @@ export function evaluatePaperLayerEntry(input: {
 }
 
 /** Experimental paper-only entry filter: current sample showed weak SELL results. */
-export function selectPaperEntryDirection(direction: XauDirection | null | undefined): XauDirection | null {
+export function selectPaperEntryDirection(direction: string | null | undefined): XauDirection | null {
   return direction === "BUY" ? "BUY" : null;
 }
