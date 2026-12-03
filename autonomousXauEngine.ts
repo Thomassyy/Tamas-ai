@@ -190,7 +190,8 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
   return complete({
     state:layerDecision.layerNumber===1?"POSITION_OPENED":"LAYER_OPENED",
     layerNumber:layerDecision.layerNumber,
-    openLayersBefore:sideManaged.length,\n    totalManagedLayersBefore:managed.length,
+    openLayersBefore:sideManaged.length,
+    totalManagedLayersBefore:managed.length,
     direction:analysis.direction,ticket:opened.ticket,volume:opened.volume,
     riskPercent:opened.riskPercent,signalId,layerDecision,
   });
