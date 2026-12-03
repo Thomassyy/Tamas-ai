@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { analyzeVideoStyleSignal, runVideoStyleBacktest, type XauCandle } from "./backtestVideoStyleXauM1";
+import { analyzeVideoStyleSignal, runVideoStyleBacktest, DEFAULT_BACKTEST_CONFIG, type XauCandle } from "./backtestVideoStyleXauM1";
 
 function candles(n=500):XauCandle[]{
   return Array.from({length:n},(_,i)=>{const close=2600+i*0.03+Math.sin(i/5)*0.4;return {time:1700000000+i*60,open:close-0.05,high:close+0.2,low:close-0.2,close,spread:0.25};});
