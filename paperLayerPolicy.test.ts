@@ -92,13 +92,13 @@ describe("XAUUSD ATR paper-layer policy", () => {
 
 
 describe("paper-only direction experiment", () => {
-  it("keeps BUY entries", () => {
+  test("keeps BUY entries", () => {
     expect(selectPaperEntryDirection("BUY")).toBe("BUY");
   });
-  it("blocks SELL entries pending more forward evidence", () => {
+  test("blocks SELL entries pending more forward evidence", () => {
     expect(selectPaperEntryDirection("SELL")).toBeNull();
   });
-  it("keeps no-signal as no entry", () => {
+  test("keeps no-signal as no entry", () => {
     expect(selectPaperEntryDirection(null)).toBeNull();
   });
 });
