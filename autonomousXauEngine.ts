@@ -72,6 +72,28 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
     return {state:"BLOCKED",message:"A szerveroldali LIVE biztonsági kapu nem teljesült."};
 
   const base=options.bridgeUrl.replace(/\/$/,"");
+
+  // Preflight the Windows Bridge before requesting market data or evaluating a
+  // live signal. This prevents repeated HTTP 423 order attempts when the local
+  // Bridge has not explicitly enabled guarded execution or MT5 is not trade-ready.
+  const health=await bridgeGet<{
+    ok?:boolean; liveExecutionEnabled?:boolean; liveExecutionBlockers?:string[];
+    accountReal?:boolean; terminal_connected?:boolean;
+    terminal?:{connected?:boolean;trade_allowed?:boolean};
+  }>(base+"/health",options.bridgeToken);
+  const blockers:string[]=[];
+  if(health.ok!==true) blockers.push("BRIDGE_UNHEALTHY");
+  if(health.liveExecutionEnabled!==true) blockers.push(...(health.liveExecutionBlockers?.length
+    ? health.liveExecutionBlockers : ["BRIDGE_LIVE_EXECUTION_DISABLED"]));
+  if(health.accountReal!==true) blockers.push("MT5_ACCOUNT_NOT_REAL");
+  if(health.terminal_connected!==true && health.terminal?.connected!==true) blockers.push("MT5_TERMINAL_DISCONNECTED");
+  if(health.terminal?.trade_allowed!==true) blockers.push("MT5_TERMINAL_TRADING_NOT_ALLOWED");
+  if(blockers.length) return {
+    state:"BRIDGE_NOT_READY",
+    message:"Az éles végrehajtás előellenőrzése nem teljesült; a rendszer nem küldött megbízást.",
+    blockers:[...new Set(blockers)],
+  };
+
   const [feed,risk]=await Promise.all([
     bridgeGet<{symbol?:string;closedCandlesOnly?:boolean;mode?:string;candles?:Candle[]}>(base+"/candles/XAUUSD/M1?count=120",options.bridgeToken),
     bridgeGet<RiskState>(base+"/risk-state",options.bridgeToken),
