@@ -31,14 +31,24 @@ def authorize(authorization: str | None) -> None:
     if authorization != f"Bearer {TOKEN}": raise HTTPException(status_code=401, detail="Unauthorized")
 
 def connect() -> None:
-    kwargs: dict[str, Any] = {}
-    if TERMINAL_PATH: kwargs["path"] = TERMINAL_PATH
+    # Bind the Python API to the exact installed terminal instead of relying on
+    # MetaTrader5's implicit terminal discovery (which can attach to no terminal
+    # or the wrong instance when multiple terminals are installed).
+    terminal_path = TERMINAL_PATH or r"C:\\Program Files\\MetaTrader 5\\terminal64.exe"
+    if not os.path.isfile(terminal_path):
+        raise HTTPException(status_code=503, detail=f"MT5 terminal executable not found: {terminal_path}")
+    kwargs: dict[str, Any] = {"path": terminal_path, "timeout": 60000}
     if LOGIN: kwargs["login"] = int(LOGIN)
     if PASSWORD: kwargs["password"] = PASSWORD
     if SERVER: kwargs["server"] = SERVER
     if not mt5.initialize(**kwargs):
         code, message = mt5.last_error()
-        raise HTTPException(status_code=503, detail=f"MT5 initialize failed: {code} {message}")
+        raise HTTPException(status_code=503, detail=f"MT5 initialize failed for {terminal_path}: {code} {message}")
+    terminal = mt5.terminal_info()
+    if terminal is None or not bool(getattr(terminal, "connected", False)):
+        code, message = mt5.last_error()
+        mt5.shutdown()
+        raise HTTPException(status_code=503, detail=f"MT5 terminal IPC not connected for {terminal_path}: {code} {message}")
 
 def mt5_server_utc_offset(at_utc: datetime | None = None) -> timedelta:
     """Vantage MT5 server uses GMT+2 in US winter and GMT+3 during US DST."""
