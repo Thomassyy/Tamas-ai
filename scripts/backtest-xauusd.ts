@@ -39,16 +39,29 @@ function rate(wins: number, total: number): number | null {
   return total ? Number((wins / total * 100).toFixed(2)) : null;
 }
 
+function buildAnalysisCache(bars: Bar[], lookbacks: number[]): Map<number, Array<CandleAnalysis | undefined>> {
+  const cache = new Map<number, Array<CandleAnalysis | undefined>>();
+  for (const lookback of lookbacks) {
+    const analyses = new Array<CandleAnalysis | undefined>(bars.length);
+    for (let i = lookback; i < bars.length; i++) {
+      const history = bars.slice(i - lookback, i).map(({ open, high, low, close, time }) => ({ open, high, low, close, time }));
+      analyses[i] = analyzeCandles(history);
+    }
+    cache.set(lookback, analyses);
+  }
+  return cache;
+}
+
 function simulate(
-  bars: Bar[], askByTime: Map<number, Bar>, start: number, end: number,
+  bars: Bar[], askByTime: Map<number, Bar>, analysisCache: Map<number, Array<CandleAnalysis | undefined>>, start: number, end: number,
   config: Config, segment: Segment, slippagePerSide: number, commission: number,
 ): Trade[] {
   const trades: Trade[] = [];
   let nextAllowedIndex = Math.max(start, config.lookback);
   for (let i = nextAllowedIndex; i + config.horizon < end; i++) {
     if (i < nextAllowedIndex) continue;
-    const history = bars.slice(i - config.lookback, i).map(({ open, high, low, close, time }) => ({ open, high, low, close, time }));
-    const analysis = analyzeCandles(history);
+    const analysis = analysisCache.get(config.lookback)?.[i];
+    if (!analysis) continue;
     const side: Side | null = analysis.bias === "BUY" || analysis.bias === "SELL" ? analysis.bias : null;
     if (!side || analysis.confidenceScore < config.minConfidence || analysis.rsi14 === null) continue;
     if (side === "BUY" && analysis.rsi14 > config.maxBuyRsi) continue;
@@ -115,8 +128,9 @@ function main() {
     }
   }
 
+  const analysisCache = buildAnalysisCache(aligned, [60, 100, 150]);
   const candidates = configs.map((config) => {
-    const trades = simulate(aligned, askByTime, config.lookback, split, config, "train", slippagePerSide, commission);
+    const trades = simulate(aligned, askByTime, analysisCache, config.lookback, split, config, "train", slippagePerSide, commission);
     const stats = summarize(trades);
     const enough = stats.BUY.trades >= 20 && stats.SELL.trades >= 20;
     const bothProfitable = stats.BUY.netPnlUsdPerOz > 0 && stats.SELL.netPnlUsdPerOz > 0;
