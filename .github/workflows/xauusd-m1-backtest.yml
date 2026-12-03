@@ -1,0 +1,45 @@
+name: XAUUSD M1 Historical Backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Start date (UTC, inclusive)"
+        required: true
+        default: "2025-01-01"
+      end_date:
+        description: "End date (UTC, exclusive)"
+        required: true
+        default: "2026-01-01"
+  push:
+    branches:
+      - feature/candle-intelligence-v1
+    paths:
+      - "scripts/backtest-xauusd.ts"
+      - "candleIntelligence.ts"
+      - ".github/workflows/xauusd-m1-backtest.yml"
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install project dependencies
+        run: bun install
+      - name: Download XAUUSD M1 bid candles
+        run: npx --yes dukascopy-node@1.52.0 -i xauusd -from "${{ inputs.start_date || '2025-01-01' }}" -to "${{ inputs.end_date || '2026-01-01' }}" -t m1 -p bid -f csv -dir ./download -fn xauusd-m1-bid --cache --retries 3 --batch-pause 2000
+      - name: Download XAUUSD M1 ask candles
+        run: npx --yes dukascopy-node@1.52.0 -i xauusd -from "${{ inputs.start_date || '2025-01-01' }}" -to "${{ inputs.end_date || '2026-01-01' }}" -t m1 -p ask -f csv -dir ./download -fn xauusd-m1-ask --cache --retries 3 --batch-pause 2000
+      - name: Run separate BUY and SELL backtests
+        run: bun run backtest:xauusd -- ./download/xauusd-m1-bid.csv ./download/xauusd-m1-ask.csv
+      - name: Upload backtest report and trade log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xauusd-m1-backtest-results
+          path: backtest-results/
+          if-no-files-found: warn
