@@ -84,7 +84,7 @@ export function runVideoStyleBacktest(candles:XauCandle[],cfg:BacktestConfig=DEF
   if(![cfg.stopAtr,cfg.rewardRisk,cfg.maxHoldBars,cfg.spreadPrice,cfg.slippagePrice,cfg.commissionR,cfg.startIndex].every(Number.isFinite)||cfg.stopAtr<=0||cfg.rewardRisk<=0||cfg.maxHoldBars<1||cfg.spreadPrice<0||cfg.slippagePrice<0||cfg.commissionR<0)throw new Error("Érvénytelen backtest konfiguráció.");
   for(let i=0;i<candles.length;i++){const c=candles[i];if(![c.time,c.open,c.high,c.low,c.close].every(Number.isFinite)||Math.min(c.open,c.high,c.low,c.close)<=0||c.high<Math.max(c.open,c.close,c.low)||c.low>Math.min(c.open,c.close,c.high)||(i&&c.time<=candles[i-1].time))throw new Error("Hibás vagy nem növekvő OHLC adatsor.");}
   type Open={id:string;side:Side;entryTime:number;entryIndex:number;entry:number;stop:number;target:number;atr:number;risk:number;signalId:string};
-  let open:Open[]=[],closed:SimTrade[]=[],dailyLoss=0,day="";
+  let open:Open[]=[],closed:SimTrade[]=[],dailyLoss=0,day="",peakBasketR=0;
   for(let i=cfg.startIndex;i<candles.length-1;i++){
     const bar=candles[i],date=new Date(bar.time*1000).toISOString().slice(0,10);
     if(date!==day){day=date;dailyLoss=0;}
@@ -103,6 +103,23 @@ export function runVideoStyleBacktest(candles:XauCandle[],cfg:BacktestConfig=DEF
         const t:SimTrade={id:p.id,side:p.side,entryTime:p.entryTime,exitTime:bar.time,entry:p.entry,exit,stop:p.stop,target:p.target,netR:Number(net.toFixed(4)),grossR:Number(gross.toFixed(4)),exitReason:reason};
         closed.push(t);dailyLoss+=Math.max(0,-net)*p.risk;
         open=open.filter(x=>x.id!==p.id);
+      }
+    }
+    if(open.length){
+      const basketMark=open.map(p=>{
+        const mark=bar.close+(p.side==="BUY"?-spread/2-cfg.slippagePrice:spread/2+cfg.slippagePrice);
+        const gross=(p.side==="BUY"?mark-p.entry:p.entry-mark)/(p.atr*cfg.stopAtr);
+        return {id:p.id,direction:p.side,entryPrice:p.entry,stopLoss:p.stop,riskPercent:p.risk,signalId:p.signalId,netPnl:gross-cfg.commissionR};
+      });
+      const basketR=basketMark.reduce((sum,p)=>sum+p.netPnl,0);
+      peakBasketR=Math.max(peakBasketR,basketR);
+      const basketDecision=evaluateBasketExit({positions:basketMark,mode:cfg.policy.basketMode,basketTargetMoney:cfg.policy.basketTargetMoney,ratchetArmMoney:cfg.policy.ratchetArmMoney,ratchetGivebackMoney:cfg.policy.ratchetGivebackMoney,peakBasketPnl:peakBasketR});
+      if(basketDecision.closeBasket){
+        for(const p of open){
+          const m=basketMark.find(x=>x.id===p.id)!;
+          closed.push({id:p.id,side:p.side,entryTime:p.entryTime,exitTime:bar.time,entry:p.entry,exit:bar.close,stop:p.stop,target:p.target,netR:Number(m.netPnl.toFixed(4)),grossR:Number((m.netPnl+cfg.commissionR).toFixed(4)),exitReason:"BASKET"});
+        }
+        open=[]; peakBasketR=0;
       }
     }
     const sig=analyzeVideoStyleSignal(candles.slice(Math.max(0,i-249),i+1));
