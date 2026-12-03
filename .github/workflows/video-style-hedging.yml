@@ -29,3 +29,5 @@ jobs:
         run: bun test videoStyleHedgingPolicy.test.ts
       - name: Run historical paper engine tests
         run: bun test scripts/backtestVideoStyleXauM1.test.ts
+
+# Re-run after the final basket risk-stop correction.
