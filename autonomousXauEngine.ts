@@ -103,8 +103,8 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
   if(analysis.last.time<=lastProcessedCandleTime)return {state:"ALREADY_PROCESSED",candleTime:analysis.last.time};
   const complete = <T>(result:T):T => completeCandle(analysis.last.time, result);
 
-  const xauPositions=risk.positions.filter(p=>(p.symbol??"").toUpperCase()==="XAUUSD");
-  const xauPending=risk.pendingOrders.filter(p=>(p.symbol??"").toUpperCase()==="XAUUSD");
+  const xauPositions=(risk.positions ?? []).filter(p=>(p.symbol??"").toUpperCase()==="XAUUSD");
+  const xauPending=(risk.pendingOrders ?? []).filter(p=>(p.symbol??"").toUpperCase()==="XAUUSD");
   if(xauPending.length>0)
     return complete({state:"PENDING_ORDER_PRESENT",message:"Már van XAUUSD függő megbízás; új TAMÁS AI belépés tiltva."});
   if(xauPositions.length>=MAX_XAU_EXPOSURE)
