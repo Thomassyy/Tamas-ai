@@ -12,7 +12,8 @@
     "lint": "tsc --noEmit",
     "test:paper": "bun test paperLayerPolicy.test.ts",
     "test:live-layer": "bun test liveLayerPolicy.test.ts",
-    "backtest:xau": "bun run scripts/backtestXauM1.ts"
+    "backtest:xau": "bun run scripts/backtestXauM1.ts",
+    "backtest:video-style": "bun run scripts/backtestVideoStyleXauM1.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
