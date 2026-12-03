@@ -1756,7 +1756,7 @@ async function startServer() {
       "2. Elemezd a grafikont / piaci adatokat a meglévő tapasztalatok tükrében. OHLC-adatok esetén használd a determinisztikus mintafelismerés eredményét, és különítsd el a tényt a feltételezéstől.",
       "3. Vizsgáld a trendet, ATR-volatilitást, RSI-t, EMA20/EMA50 viszonyt, gyertyaalakzatokat, kitörés/visszateszt lehetőségét és a hamis jelzéseket. Egyetlen gyertyaalakzat önmagában nem elég belépéshez.",
       "4. A confidenceScore nem nyerési valószínűség. Soha ne állíts 75%-os vagy más win rate-et mérési bizonyíték nélkül. Csak lezárt, költségekkel korrigált és időben elkülönített tesztekből szabad nyerési arányt számítani.",
-      "5. Ha új, hasznos tapasztalatot vagy hibamegelőző szabályt azonosítasz, mentsd el (save_trading_lesson).
+      "5. Ha új, hasznos tapasztalatot vagy hibamegelőző szabályt azonosítasz, mentsd el (save_trading_lesson).",
       "6. Ne javasolj éles ügyletet pusztán gyertyaalakzat alapján. A valós MT5 végrehajtás csak külön engedélyezett szerveroldali biztonsági kapun keresztül történhet.",
       "7. Foglald össze magyarul világosan, mit állapítottál meg, milyen mintát találtál, milyen bizonytalanságok maradtak és milyen tanulságot érdemes megőrizni.",
     ]
