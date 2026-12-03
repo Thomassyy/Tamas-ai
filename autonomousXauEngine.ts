@@ -137,34 +137,22 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
   if(manual.length>0)
     return complete({state:"MANUAL_POSITION_PRESENT",message:"Kézi vagy más rendszer által nyitott XAUUSD pozíció van; a TAMÁS AI nem nyúl hozzá és nem nyit mellé."});
 
-  let currentDirection:"BUY"|"SELL"|null=null;
-  if(managed.length>0) {
-    const directions=managed.map(p=>p.type===0?"BUY":p.type===1?"SELL":null);
-    if(directions.some(d=>d===null)||directions.some(d=>d!==directions[0]))
-      return complete({state:"POSITION_CONFLICT",message:"A TAMÁS AI pozíciók iránya vagy típusa ellentmondásos; új művelet tiltva."});
-    currentDirection=directions[0] as "BUY"|"SELL";
-
-    if(analysis.direction&&analysis.direction!==currentDirection) {
-      if(managed.length>1)
-        return complete({state:"DIRECTION_CONFLICT",message:"Az új jelzés ellentétes a többrétegű pozíciókkal; automatikus zárás helyett biztonsági blokkolás."});
-      const p=managed[0];
-      lastProcessedCandleTime = Math.max(lastProcessedCandleTime, analysis.last.time);
-      const closed=await bridgePost<{executed?:boolean;mode?:string;retcode?:number;ticket?:number}>(
-        base+"/orders/close",options.bridgeToken,{symbol:"XAUUSD",positionId:String(p.ticket??"")}
-      );
-      if(closed.executed!==true||closed.mode!=="LIVE"||closed.retcode!==10009)
-        throw new Error("Az ellenkező jelzésre indított zárást a Bridge nem igazolta.");
-      return complete({state:"POSITION_CLOSED",ticket:p.ticket,direction:currentDirection,reason:"Ellenkező irányú lezárt M1 jelzés."});
-    }
-  }
+  const invalidManagedType=managed.some(p=>p.type!==0&&p.type!==1);
+  if(invalidManagedType)
+    return complete({state:"POSITION_CONFLICT",message:"A TAMÁS AI egyik nyitott pozíciójának iránya nem azonosítható; új művelet tiltva."});
 
   if(!analysis.direction) {
     return complete(managed.length
-      ? {state:"POSITION_HELD",ticket:managed[0].ticket,direction:currentDirection,signal:"WAIT",openLayers:managed.length}
+      ? {state:"POSITIONS_HELD",signal:"WAIT",openLayers:managed.length,
+          buyLayers:managed.filter(p=>p.type===0).length,
+          sellLayers:managed.filter(p=>p.type===1).length}
       : {state:"NO_SIGNAL",candleTime:analysis.last.time,message:"Nincs teljesülő BUY/SELL jelzés."});
   }
 
-  const layerPositions=managed.map(p=>({
+  // BUY and SELL baskets are independent. An opposite-side signal opens a
+  // hedge basket instead of closing or blocking the existing side.
+  const sideManaged=managed.filter(p=>(p.type===0?"BUY":"SELL")===analysis.direction);
+  const layerPositions=sideManaged.map(p=>({
     direction:(p.type===0?"BUY":"SELL") as "BUY"|"SELL",
     entryPrice:Number(p.entry),
     riskPercent:Number(p.riskPercent),
@@ -180,7 +168,8 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
     riskPerTradePercent:RISK_PER_LAYER_PERCENT,
   });
   if(!layerDecision.allowed)
-    return complete({state:"LAYER_BLOCKED",reason:layerDecision.reason,openLayers:managed.length,layerDecision});
+    return complete({state:"LAYER_BLOCKED",reason:layerDecision.reason,
+      openLayers:sideManaged.length,totalManagedLayers:managed.length,layerDecision});
 
   const distance=analysis.atr*1.5;
   const stopLoss=analysis.direction==="BUY"?analysis.last.close-distance:analysis.last.close+distance;
@@ -201,7 +190,7 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
   return complete({
     state:layerDecision.layerNumber===1?"POSITION_OPENED":"LAYER_OPENED",
     layerNumber:layerDecision.layerNumber,
-    openLayersBefore:managed.length,
+    openLayersBefore:sideManaged.length,\n    totalManagedLayersBefore:managed.length,
     direction:analysis.direction,ticket:opened.ticket,volume:opened.volume,
     riskPercent:opened.riskPercent,signalId,layerDecision,
   });
