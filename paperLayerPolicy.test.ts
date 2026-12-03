@@ -98,7 +98,7 @@ describe("paper-only direction experiment", () => {
   test("blocks SELL entries pending more forward evidence", () => {
     expect(selectPaperEntryDirection("SELL")).toBeNull();
   });
-  test("keeps no-signal as no entry", () => {
+  test("rejects unknown directions", () => {\n    expect(selectPaperEntryDirection("HOLD")).toBeNull();\n  });\n  test("keeps no-signal as no entry", () => {
     expect(selectPaperEntryDirection(null)).toBeNull();
   });
 });
