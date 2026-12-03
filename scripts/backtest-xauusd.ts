@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { analyzeCandles, type OhlcCandle } from "../candleIntelligence";
+import { analyzeCandles, type CandleAnalysis, type OhlcCandle } from "../candleIntelligence";
 
 type Bar = OhlcCandle & { time: number };
 type Side = "BUY" | "SELL";
@@ -131,7 +131,7 @@ function main() {
     throw new Error("No train-only candidate produced at least 20 trades per side with positive net P/L. Do not deploy; inspect the full candidate report.");
   }
 
-  const holdoutTrades = simulate(aligned, askByTime, split, aligned.length, best.config, "holdout", slippagePerSide, commission);
+  const holdoutTrades = simulate(aligned, askByTime, analysisCache, split, aligned.length, best.config, "holdout", slippagePerSide, commission);
   const holdout = summarize(holdoutTrades);
   const train = best.stats;
   const targetMet = (["BUY", "SELL"] as const).every((side) =>
