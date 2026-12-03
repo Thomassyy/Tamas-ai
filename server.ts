@@ -2033,6 +2033,14 @@ async function startServer() {
     let accountCompany = "";
     let terminalConnected = false;
     let terminalTradeAllowed = false;
+    let riskStateChecked = false;
+    let riskComplete = false;
+    let accountBalance: number | null = null;
+    let accountEquity: number | null = null;
+    let openPositionCount: number | null = null;
+    let pendingOrderCount: number | null = null;
+    let riskStateError = "";
+    let bridgeLiveExecutionBlockers: string[] = [];
     if (gate.bridgeUrlValid && gate.safeBridgeUrl && gate.bridgeTokenConfigured && gate.bridgeToken) {
       try {
         const response = await fetch(gate.safeBridgeUrl + "/health", {
@@ -2047,6 +2055,7 @@ async function startServer() {
             ok?: boolean; liveExecutionEnabled?: boolean; terminal_connected?: boolean;
             accountMode?: string; accountTradeModeRaw?: number | null; accountReal?: boolean;
             accountServer?: string; accountCompany?: string;
+            liveExecutionBlockers?: string[];
             terminal?: { connected?: boolean; trade_allowed?: boolean };
           };
           bridgeReachable = health.ok === true;
@@ -2059,13 +2068,53 @@ async function startServer() {
           accountReal = health.accountReal === true && accountMode === "REAL" && accountTradeModeRaw === 2;
           terminalConnected = health.terminal_connected === true || health.terminal?.connected === true;
           terminalTradeAllowed = health.terminal?.trade_allowed === true;
+          bridgeLiveExecutionBlockers = Array.isArray(health.liveExecutionBlockers)
+            ? health.liveExecutionBlockers.filter((item): item is string => typeof item === "string")
+            : [];
+        } else {
+          riskStateError = "A Bridge health végpont nem adott sikeres választ.";
+        }
+        if (response.ok && bridgeReachable) {
+          try {
+            const riskResponse = await fetch(gate.safeBridgeUrl + "/risk-state", {
+              headers: { Authorization: "Bearer " + gate.bridgeToken },
+              signal: AbortSignal.timeout(6000),
+              redirect: "error",
+              cache: "no-store",
+            });
+            riskStateChecked = true;
+            if (riskResponse.ok) {
+              const snapshot = await riskResponse.json() as {
+                mode?: string; source?: string; riskComplete?: boolean;
+                balance?: number; equity?: number;
+                positions?: unknown[]; pendingOrders?: unknown[];
+              };
+              accountBalance = Number.isFinite(snapshot.balance) ? Number(snapshot.balance) : null;
+              accountEquity = Number.isFinite(snapshot.equity) ? Number(snapshot.equity) : null;
+              openPositionCount = Array.isArray(snapshot.positions) ? snapshot.positions.length : null;
+              pendingOrderCount = Array.isArray(snapshot.pendingOrders) ? snapshot.pendingOrders.length : null;
+              riskComplete = snapshot.mode === "READ_ONLY" &&
+                snapshot.source === "MT5_ACCOUNT_AND_HISTORY" &&
+                snapshot.riskComplete === true &&
+                accountBalance !== null && accountBalance > 0 &&
+                accountEquity !== null && accountEquity > 0 &&
+                openPositionCount !== null && pendingOrderCount !== null;
+              if (!riskComplete) riskStateError = "Az MT5 kockázati pillanatképe hiányos vagy érvénytelen.";
+            } else {
+              riskStateError = "Az MT5 risk-state végpont HTTP " + riskResponse.status + " hibát adott.";
+            }
+          } catch (error) {
+            riskStateChecked = true;
+            riskStateError = error instanceof Error ? error.message : "Az MT5 kockázati állapota nem olvasható.";
+          }
         }
       } catch {
         bridgeHealthChecked = true;
+        riskStateError = "Az MT5 Bridge health végpontja nem érhető el.";
       }
     }
     const liveExecutionReady = gate.liveSafetyGatePassed && bridgeReachable &&
-      bridgeLiveExecutionEnabled && accountReal && terminalConnected && terminalTradeAllowed;
+      bridgeLiveExecutionEnabled && accountReal && terminalConnected && terminalTradeAllowed && riskStateChecked && riskComplete;
     const autonomousEngineEnabled = (process.env.TAMAS_XAU_AUTOTRADE_ENABLED ?? "").trim().toLowerCase() === "true";
     const emergencyStopActive = (process.env.TAMAS_XAU_AUTOTRADE_KILL_SWITCH ?? "").trim().toLowerCase() === "true";
 
@@ -2084,6 +2133,14 @@ async function startServer() {
       accountCompany,
       terminalConnected,
       terminalTradeAllowed,
+      riskStateChecked,
+      riskComplete,
+      accountBalance,
+      accountEquity,
+      openPositionCount,
+      pendingOrderCount,
+      riskStateError,
+      bridgeLiveExecutionBlockers,
       bridgeUrlConfigured: gate.bridgeUrlConfigured,
       bridgeUrlValid: gate.bridgeUrlValid,
       bridgeTokenConfigured: gate.bridgeTokenConfigured,
@@ -2148,7 +2205,7 @@ async function startServer() {
           passed: liveExecutionReady,
           detail: liveExecutionReady
             ? "A HTTPS Bridge, a Windows LIVE engedélyek és az MT5 terminál kereskedési jogosultsága is ellenőrizve."
-            : "A LIVE végrehajtás zárolva: szükséges a szerveroldali kapu, elérhető Bridge, mindkét Windows LIVE engedély és az MT5 terminál kereskedési jogosultsága.",
+            : "A LIVE végrehajtás zárolva: szükséges a szerveroldali kapu, elérhető Bridge, Windows LIVE engedélyek, REAL számla, kereskedési jogosultság és teljes MT5 kockázati pillanatkép. A részletes blokkoló okok a readiness válaszban láthatók.",
         },
       ],
     });
