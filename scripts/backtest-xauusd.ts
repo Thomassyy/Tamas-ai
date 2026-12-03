@@ -86,7 +86,7 @@ function simulate(bars: Bar[], asks: Map<number, Bar>, ind: ReturnType<typeof in
     const target = side === "BUY" ? entry + reward : entry - reward;
     let exitIndex = Math.min(end - 1, i + cfg.maxHold), exitPrice = side === "BUY" ? bars[exitIndex].close : (asks.get(bars[exitIndex].time)?.close ?? bars[exitIndex].close);
     let exitReason: Trade["exitReason"] = "time";
-    for (let j = i; j <= exitIndex; j++) {
+    for (let j = i + 1; j <= exitIndex; j++) {
       const q = bars[j], ask = asks.get(q.time);
       if (!ask) continue;
       if (side === "BUY") {
@@ -117,15 +117,15 @@ function main() {
   const slip = Number(process.env.XAUUSD_SLIPPAGE_PER_SIDE ?? 0.05), commission = Number(process.env.XAUUSD_COMMISSION_PER_TRADE ?? 0);
   const split = Math.floor(aligned.length * 0.7), ind = indicators(aligned);
   const configs: Config[] = [];
-  for (const touchAtr of [0.1, 0.25]) for (const minBodyAtr of [0.1, 0.2]) for (const stopAtr of [1, 1.3]) for (const rewardRisk of [1.2, 1.5]) {
-    configs.push({ touchAtr, minBodyAtr, stopAtr, rewardRisk, maxHold: 15, minRsiBuy: 48, maxRsiBuy: 68, minRsiSell: 32, maxRsiSell: 52 });
+  for (const touchAtr of [0.1, 0.25]) for (const minBodyAtr of [0.1, 0.2]) for (const stopAtr of [1.5, 2]) for (const rewardRisk of [0.3, 0.45, 0.6]) {
+    configs.push({ touchAtr, minBodyAtr, stopAtr, rewardRisk, maxHold: 15, minRsiBuy: 45, maxRsiBuy: 70, minRsiSell: 30, maxRsiSell: 55 });
   }
   const candidates = configs.map(config => {
     const trades = simulate(aligned, askByTime, ind, 200, split, config, "train", slip, commission), stats = summarize(trades);
     const enough = stats.BUY.trades >= 20 && stats.SELL.trades >= 20;
     const minWin = Math.min(stats.BUY.winRatePct ?? 0, stats.SELL.winRatePct ?? 0);
     const minPf = Math.min(stats.BUY.profitFactor ?? 0, stats.SELL.profitFactor ?? 0);
-    const score = enough ? minWin + Math.min(minPf, 3) * 5 : -1;
+    const score = enough ? minWin + Math.min(minPf, 3) * 5 + Math.min(stats.BUY.expectancyUsdPerOz ?? -10, stats.SELL.expectancyUsdPerOz ?? -10) * 2 : -1;
     return { config, stats, score, trades };
   }).sort((a, b) => b.score - a.score);
   const best = candidates[0];
@@ -137,8 +137,8 @@ function main() {
     instrument: "XAUUSD", timeframe: "M1", sourceFiles: [basename(bidPath), basename(askPath)], candles: aligned.length,
     split: { trainCandles: split, holdoutCandles: aligned.length - split },
     strategy: "EMA20/50/200 aligned trend + EMA20 pullback rejection + RSI filter; ATR stop/target; maximum 15 M1 bars",
-    optimization: { method: "Small parameter grid selected on training segment only; score balances the weaker side's win rate and profit factor", candidatesTested: configs.length, selectedConfig: chosen.config, topCandidates: candidates.slice(0, 10).map(({ config, stats, score }) => ({ config, stats, score })) },
-    assumptions: { spreadIncludedFromBidAsk: true, slippagePerSideUsd: slip, commissionUsdPerTrade: commission, overlappingPositions: false, signalAt: "completed candle close; entry at next candle open", intrabarAmbiguity: "If stop and target are both touched in one candle, stop is assumed first (conservative)", exit: "ATR stop/target or maximum holding period" },
+    optimization: { method: "Expanded risk/reward grid selected on training segment only; score balances weaker-side win rate, profit factor, and expectancy", candidatesTested: configs.length, selectedConfig: chosen.config, topCandidates: candidates.slice(0, 10).map(({ config, stats, score }) => ({ config, stats, score })) },
+    assumptions: { spreadIncludedFromBidAsk: true, slippagePerSideUsd: slip, commissionUsdPerTrade: commission, overlappingPositions: false, signalAt: "completed candle close; entry at next candle open", intrabarAmbiguity: "Entry candle excluded from stop/target checks because OHLC cannot establish whether the touch occurred before or after entry; if stop and target are both touched later in one candle, stop is assumed first (conservative)", exit: "ATR stop/target or maximum holding period" },
     train, holdout, targetMet, trainTrades: chosen.trades, holdoutTrades,
     warning: "Research backtest only. Dukascopy feed differs from broker execution. Costs are assumptions. Intrabar order is approximated conservatively. No guarantee of future performance."
   };
