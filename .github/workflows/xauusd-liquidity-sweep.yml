@@ -1,0 +1,46 @@
+name: XAUUSD Liquidity Sweep M1 Research
+
+on:
+  push:
+    branches:
+      - feature/candle-intelligence-v1
+    paths:
+      - "scripts/backtest-liquidity-sweep.ts"
+      - ".github/workflows/xauusd-liquidity-sweep.yml"
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "Start date UTC"
+        required: true
+        default: "2025-01-01"
+      end_date:
+        description: "End date UTC (exclusive)"
+        required: true
+        default: "2026-01-01"
+
+concurrency:
+  group: xauusd-liquidity-sweep
+  cancel-in-progress: true
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Download Dukascopy XAUUSD M1 bid candles
+        run: npx --yes dukascopy-node@1.52.0 -i xauusd -from "${{ inputs.start_date || '2025-01-01' }}" -to "${{ inputs.end_date || '2026-01-01' }}" -t m1 -p bid -f csv -dir ./download -fn xauusd-m1-bid --retries 3 --batch-pause 2000
+      - name: Download Dukascopy XAUUSD M1 ask candles
+        run: npx --yes dukascopy-node@1.52.0 -i xauusd -from "${{ inputs.start_date || '2025-01-01' }}" -to "${{ inputs.end_date || '2026-01-01' }}" -t m1 -p ask -f csv -dir ./download -fn xauusd-m1-ask --retries 3 --batch-pause 2000
+      - name: Run independent BUY and SELL liquidity sweep backtests
+        run: bun scripts/backtest-liquidity-sweep.ts ./download/xauusd-m1-bid.csv ./download/xauusd-m1-ask.csv
+      - name: Upload research report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xauusd-liquidity-sweep-results
+          path: backtest-results/liquidity-sweep-*
+          if-no-files-found: warn
