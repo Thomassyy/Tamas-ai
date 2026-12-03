@@ -116,7 +116,7 @@ def health(authorization: str | None = Header(default=None)):
                     + ([] if os.environ.get("MT5_LIVE_EXECUTION_CONFIRMATION", "") == "I_ACCEPT_LIVE_TRADING_RISK" else ["MT5_LIVE_EXECUTION_CONFIRMATION"])
                 ),
                 "terminal": serial(info), "version": serial(mt5.version()),
-                "checked_at": datetime.now(timezone.utc).isoformat(), "mode": "READ_ONLY"}
+                "checked_at": datetime.now(timezone.utc).isoformat(), "mode": "GUARDED_EXECUTION"}
     finally: mt5.shutdown()
 
 @app.get("/account")
@@ -641,6 +641,69 @@ def close_order(payload: dict[str, Any] = Body(...), authorization: str | None =
     finally:
         mt5.shutdown()
 
+
+@app.get("/execution/readiness")
+def execution_readiness(authorization: str | None = Header(default=None)):
+    """Read-only preflight for guarded LIVE execution; never submits an order."""
+    authorize(authorization)
+    blockers: list[str] = []
+    if not live_execution_enabled():
+        blockers.append("MT5_LIVE_EXECUTION_ENABLED_AND_CONFIRMATION")
+    connect()
+    try:
+        account = mt5.account_info()
+        terminal = mt5.terminal_info()
+        if account is None:
+            blockers.append("ACCOUNT_UNAVAILABLE")
+        if terminal is None or not bool(getattr(terminal, "connected", False)):
+            blockers.append("TERMINAL_DISCONNECTED")
+        if account is not None:
+            if not is_real_account_mode(getattr(account, "trade_mode", None)):
+                blockers.append("REAL_ACCOUNT_REQUIRED")
+            if not bool(getattr(account, "trade_allowed", False)):
+                blockers.append("ACCOUNT_TRADE_DISABLED")
+            balance = float(getattr(account, "balance", 0.0) or 0.0)
+            if not math.isfinite(balance) or balance <= 0:
+                blockers.append("INVALID_ACCOUNT_BALANCE")
+        if terminal is not None and not bool(getattr(terminal, "trade_allowed", False)):
+            blockers.append("TERMINAL_TRADE_DISABLED")
+        if not mt5.symbol_select("XAUUSD", True):
+            blockers.append("XAUUSD_SYMBOL_NOT_SELECTED")
+        info = mt5.symbol_info("XAUUSD")
+        tick = mt5.symbol_info_tick("XAUUSD")
+        if info is None or tick is None:
+            blockers.append("XAUUSD_MARKET_DATA_UNAVAILABLE")
+        else:
+            bid, ask = float(getattr(tick, "bid", 0.0) or 0.0), float(getattr(tick, "ask", 0.0) or 0.0)
+            if not (math.isfinite(bid) and math.isfinite(ask) and 0 < bid <= ask):
+                blockers.append("XAUUSD_INVALID_BID_ASK")
+            tick_time = int(getattr(tick, "time", 0) or 0)
+            if tick_time <= 0 or abs((datetime.now(timezone.utc) - mt5_server_epoch_to_utc(tick_time)).total_seconds()) > 30:
+                blockers.append("XAUUSD_STALE_TICK")
+            try:
+                max_spread = float(os.environ.get("MT5_MAX_XAUUSD_SPREAD", "0.80"))
+                if not math.isfinite(max_spread) or max_spread <= 0 or ask - bid > max_spread:
+                    blockers.append("XAUUSD_SPREAD_BLOCKED")
+            except (TypeError, ValueError):
+                blockers.append("INVALID_MAX_SPREAD_SETTING")
+            if int(getattr(info, "trade_mode", -1)) in (
+                getattr(mt5, "SYMBOL_TRADE_MODE_DISABLED", -10),
+                getattr(mt5, "SYMBOL_TRADE_MODE_CLOSEONLY", -11),
+            ):
+                blockers.append("XAUUSD_NOT_OPEN_FOR_NEW_TRADES")
+        return {
+            "ready": len(blockers) == 0,
+            "liveExecutionEnabled": live_execution_enabled(),
+            "blockers": blockers,
+            "accountMode": account_mode_name(getattr(account, "trade_mode", None)) if account is not None else "UNKNOWN",
+            "accountServer": str(getattr(account, "server", "") or "") if account is not None else "",
+            "symbol": "XAUUSD",
+            "checkedAt": datetime.now(timezone.utc).isoformat(),
+            "note": "Preflight only; no order was sent.",
+        }
+    finally:
+        mt5.shutdown()
+
 @app.get("/")
 def root():
-    return {"service": "TAMAS AI MT5 Bridge", "mode": "READ_ONLY", "liveExecutionImplemented": True, "liveExecutionEnabled": live_execution_enabled(), "message": "Authenticated bridge; live execution requires two explicit host-side opt-ins."}
+    return {"service": "TAMAS AI MT5 Bridge", "mode": "GUARDED_EXECUTION", "liveExecutionImplemented": True, "liveExecutionEnabled": live_execution_enabled(), "message": "Authenticated bridge; live execution requires two explicit host-side opt-ins."}
