@@ -4,7 +4,7 @@ import { basename, resolve } from "node:path";
 type Bar = { time: number; open: number; high: number; low: number; close: number };
 type Side = "BUY" | "SELL";
 type Segment = "train" | "holdout";
-type Config = { touchAtr: number; minBodyAtr: number; stopAtr: number; rewardRisk: number; maxHold: number; minRsiBuy: number; maxRsiBuy: number; minRsiSell: number; maxRsiSell: number };
+type Config = { touchAtr: number; minBodyAtr: number; minTrendGapAtr: number; minCloseLocation: number; stopAtr: number; rewardRisk: number; maxHold: number; minRsiBuy: number; maxRsiBuy: number; minRsiSell: number; maxRsiSell: number };
 type Trade = { segment: Segment; side: Side; entryTime: string; entry: number; exitTime: string; exit: number; netPnl: number; exitReason: "stop" | "target" | "time" };
 type Stats = { trades: number; wins: number; losses: number; winRatePct: number | null; netPnlUsdPerOz: number; profitFactor: number | null; expectancyUsdPerOz: number | null };
 
@@ -73,8 +73,11 @@ function simulate(bars: Bar[], asks: Map<number, Bar>, ind: ReturnType<typeof in
     const body = Math.abs(b.close - b.open);
     const buyTrend = fast > mid && mid > slow && mid > (ind.e50[signal - 5] ?? mid);
     const sellTrend = fast < mid && mid < slow && mid < (ind.e50[signal - 5] ?? mid);
-    const buyPullback = b.low <= fast + a * cfg.touchAtr && b.close > fast && b.close > b.open && b.close > prev.close && body >= a * cfg.minBodyAtr;
-    const sellPullback = b.high >= fast - a * cfg.touchAtr && b.close < fast && b.close < b.open && b.close < prev.close && body >= a * cfg.minBodyAtr;
+    const trendGapAtr = Math.abs(fast - mid) / a;
+    const closeLocation = (b.close - b.low) / Math.max(b.high - b.low, Number.EPSILON);
+    const qualityFilter = trendGapAtr >= cfg.minTrendGapAtr;
+    const buyPullback = qualityFilter && closeLocation >= cfg.minCloseLocation && b.low <= fast + a * cfg.touchAtr && b.close > fast && b.close > b.open && b.close > prev.close && body >= a * cfg.minBodyAtr;
+    const sellPullback = qualityFilter && closeLocation <= (1 - cfg.minCloseLocation) && b.high >= fast - a * cfg.touchAtr && b.close < fast && b.close < b.open && b.close < prev.close && body >= a * cfg.minBodyAtr;
     const side: Side | null = buyTrend && buyPullback && r >= cfg.minRsiBuy && r <= cfg.maxRsiBuy ? "BUY" :
       sellTrend && sellPullback && r >= cfg.minRsiSell && r <= cfg.maxRsiSell ? "SELL" : null;
     if (!side) continue;
@@ -117,8 +120,8 @@ function main() {
   const slip = Number(process.env.XAUUSD_SLIPPAGE_PER_SIDE ?? 0.05), commission = Number(process.env.XAUUSD_COMMISSION_PER_TRADE ?? 0);
   const split = Math.floor(aligned.length * 0.7), ind = indicators(aligned);
   const configs: Config[] = [];
-  for (const touchAtr of [0.1, 0.25]) for (const minBodyAtr of [0.1, 0.2]) for (const stopAtr of [1.5, 2]) for (const rewardRisk of [0.3, 0.45, 0.6]) {
-    configs.push({ touchAtr, minBodyAtr, stopAtr, rewardRisk, maxHold: 15, minRsiBuy: 45, maxRsiBuy: 70, minRsiSell: 30, maxRsiSell: 55 });
+  for (const touchAtr of [0.1, 0.25]) for (const minBodyAtr of [0.1, 0.2]) for (const minTrendGapAtr of [0, 0.1, 0.2]) for (const minCloseLocation of [0.55, 0.65, 0.75]) for (const stopAtr of [1, 1.5, 2]) for (const rewardRisk of [0.3, 0.45, 0.6, 0.9]) {
+    configs.push({ touchAtr, minBodyAtr, minTrendGapAtr, minCloseLocation, stopAtr, rewardRisk, maxHold: 15, minRsiBuy: 45, maxRsiBuy: 70, minRsiSell: 30, maxRsiSell: 55 });
   }
   const candidates = configs.map(config => {
     const trades = simulate(aligned, askByTime, ind, 200, split, config, "train", slip, commission), stats = summarize(trades);
@@ -136,8 +139,8 @@ function main() {
   const report = {
     instrument: "XAUUSD", timeframe: "M1", sourceFiles: [basename(bidPath), basename(askPath)], candles: aligned.length,
     split: { trainCandles: split, holdoutCandles: aligned.length - split },
-    strategy: "EMA20/50/200 aligned trend + EMA20 pullback rejection + RSI filter; ATR stop/target; maximum 15 M1 bars",
-    optimization: { method: "Expanded risk/reward grid selected on training segment only; score balances weaker-side win rate, profit factor, and expectancy", candidatesTested: configs.length, selectedConfig: chosen.config, topCandidates: candidates.slice(0, 10).map(({ config, stats, score }) => ({ config, stats, score })) },
+    strategy: "EMA20/50/200 aligned trend + EMA20 pullback rejection + RSI + ATR-normalized trend separation + directional candle close-location filters; ATR stop/target; maximum 15 M1 bars",
+    optimization: { method: "Quality-filter and risk/reward grid selected on training segment only; score balances weaker-side win rate, profit factor, and expectancy", candidatesTested: configs.length, selectedConfig: chosen.config, topCandidates: candidates.slice(0, 10).map(({ config, stats, score }) => ({ config, stats, score })) },
     assumptions: { spreadIncludedFromBidAsk: true, slippagePerSideUsd: slip, commissionUsdPerTrade: commission, overlappingPositions: false, signalAt: "completed candle close; entry at next candle open", intrabarAmbiguity: "Entry candle excluded from stop/target checks because OHLC cannot establish whether the touch occurred before or after entry; if stop and target are both touched later in one candle, stop is assumed first (conservative)", exit: "ATR stop/target or maximum holding period" },
     train, holdout, targetMet, trainTrades: chosen.trades, holdoutTrades,
     warning: "Research backtest only. Dukascopy feed differs from broker execution. Costs are assumptions. Intrabar order is approximated conservatively. No guarantee of future performance."
