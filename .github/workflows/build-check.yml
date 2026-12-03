@@ -30,6 +30,8 @@ jobs:
         run: python -m unittest -v
       - name: Run XAUUSD paper-layer tests
         run: bun run test:paper
+      - name: Run XAUUSD historical backtester tests
+        run: bun test scripts/backtestXauM1.test.ts
       - name: Run XAUUSD live-layer policy tests (no orders)
         run: bun run test:live-layer
       - name: TypeScript check
