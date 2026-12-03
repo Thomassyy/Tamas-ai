@@ -8,6 +8,7 @@ on:
       - "videoStyleHedgingPolicy.test.ts"
       - "scripts/backtestVideoStyleXauM1.ts"
       - "scripts/backtestVideoStyleXauM1.test.ts"
+      - "package.json"
       - ".github/workflows/video-style-hedging.yml"
   pull_request:
     paths:
