@@ -27,3 +27,14 @@ The tests use 5 positions, 1% risk per layer, 5% aggregate open risk, 5% daily l
 
 ## Safety boundary
 This module does not connect to MT5 and cannot send, modify, or close real orders. It must be integrated into a paper simulator and tested on broker-quality bid/ask data before any live implementation. The existing live engine and bridge are intentionally unchanged.
+
+## Added paper backtest harness
+
+- `scripts/backtestVideoStyleXauM1.ts` adds a historical M1 simulation with separate BUY and SELL statistics, EMA20/EMA50, RSI14, ADX/+DI/-DI and a three-bar breakout filter.
+- The entry formula is a transparent research approximation only; it is not claimed to reproduce the video EA.
+- Entries are simulated on the next candle open. OHLC is treated as mid-price; spread, slippage and commission-equivalent-in-R are applied to execution and stop/target checks. Same-candle stop/target ambiguity is resolved conservatively as stop first.
+- It supports independent opposite-side hedges, policy risk caps, ATR stop/target distances, maximum holding time, and FIXED/RATCHET basket exits. Basket thresholds in this simulator are measured in R units, not broker cash.
+- CSV input: `time,open,high,low,close`, with optional `spread` or `spread_price`. Timestamps may be ISO dates or Unix seconds/milliseconds. Use broker-specific spread/slippage/commission before interpreting results.
+- Run locally with `bun run backtest:video-style -- data/XAUUSD_M1.csv report.json`.
+- CI runs policy unit tests and paper-engine tests. Passing CI proves software checks only; it is not evidence of a profitable strategy.
+- The harness has not yet been run against the real historical CSV in this branch, and no BUY/SELL win-rate result is claimed.
