@@ -85,3 +85,13 @@ export function evaluateLiveXauLayer(input: {
     referencePrice,
   };
 }
+
+
+/** Select only the requested side so BUY and SELL hedges can be managed independently. */
+export function selectLiveLayerPositions(
+  positions: LiveLayerPosition[],
+  direction: XauLayerDirection,
+): LiveLayerPosition[] {
+  if (!Array.isArray(positions) || !["BUY", "SELL"].includes(direction)) return [];
+  return positions.filter(position => position.direction === direction);
+}
