@@ -64,9 +64,14 @@ async function bridgeGet<T>(url:string,token:string):Promise<T>{
 }
 async function bridgePost<T>(url:string,token:string,body:Record<string,unknown>):Promise<T>{
   const response=await fetch(url,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(15000),redirect:"error"});
-  const data=await response.json().catch(()=>({})) as T;
-  if(!response.ok)throw new Error("MT5 Bridge HTTP "+response.status);
-  return data;
+  const raw=await response.text().catch(()=>"");
+  let data:unknown={};
+  try { data=raw ? JSON.parse(raw) : {}; } catch { data={detail:raw.slice(0,240)}; }
+  if(!response.ok) {
+    const detail=(data && typeof data==="object" && "detail" in data ? String((data as {detail:unknown}).detail) : raw).replace(/\\s+/g," ").slice(0,240);
+    throw new Error("MT5 Bridge HTTP "+response.status+(detail?" ("+detail+")":""));
+  }
+  return data as T;
 }
 
 /**
