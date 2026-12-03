@@ -8,5 +8,5 @@ describe("video-style XAUUSD paper engine",()=>{
   test("does not produce a signal without enough candles",()=>expect(analyzeVideoStyleSignal(candles(30))).toBeNull());
   test("validates chronological OHLC data",()=>{const c=candles();c[300].time=c[299].time;expect(()=>runVideoStyleBacktest(c)).toThrow("Hibás vagy nem növekvő OHLC adatsor.");});
   test("returns separate BUY and SELL statistics and explicit assumptions",()=>{const r=runVideoStyleBacktest(candles());expect(r.buy).toHaveProperty("winRate");expect(r.sell).toHaveProperty("profitFactor");expect(r.assumptions.length).toBeGreaterThan(3);});
-  test("rejects negative execution costs",()=>expect(()=>runVideoStyleBacktest(candles(),{...((await import("./backtestVideoStyleXauM1")).DEFAULT_BACKTEST_CONFIG),slippagePrice:-1})).toThrow("Érvénytelen backtest konfiguráció."));
+  test("rejects negative execution costs",()=>expect(()=>runVideoStyleBacktest(candles(),{...DEFAULT_BACKTEST_CONFIG,slippagePrice:-1})).toThrow("Érvénytelen backtest konfiguráció."));
 });
