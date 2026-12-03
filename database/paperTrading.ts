@@ -99,7 +99,7 @@ export async function runPaperTradingCycle(candles:Candle[]) {
         ON paper_learning_audit(owner_id, created_at DESC);
     `);
     await client.query("INSERT INTO app_users(owner_id) VALUES($1) ON CONFLICT DO NOTHING",[ownerId]);
-    const opened=await client.query("SELECT * FROM paper_trades WHERE owner_id=$1 AND status='OPEN' FOR UPDATE",[ownerId]);
+    const opened=await client.query("SELECT * FROM paper_trades WHERE owner_id=$1 AND status='OPEN' AND strategy_version=$2 FOR UPDATE",[ownerId,strategyVersion]);
     const closedIds:string[]=[];
     for(const t of opened.rows) {
       const after=c.filter(x=>x.time>Math.floor(new Date(t.entry_time).getTime()/1000));
