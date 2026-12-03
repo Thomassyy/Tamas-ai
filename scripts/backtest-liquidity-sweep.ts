@@ -65,7 +65,7 @@ function main(){
  const bars=bid.filter(x=>ask.has(x.time));if(bars.length<10000)throw Error("Not enough aligned M1 data: "+bars.length);
  const split=Math.floor(bars.length*.7),ind=indicators(bars),slip=Number(process.env.XAUUSD_SLIPPAGE_PER_SIDE??.05);
  const grid:Config[]=[];
- for(const lookback of [10,20,30])for(const wickRatio of [1.5,2])for(const rsiBuy of [35,40,45])for(const rsiSell of [55,60,65])for(const closeLoc of [.6,.7])for(const rr of [.35,.5,.65])for(const bufferAtr of [.05,.15])for(const maxHold of [10,20])grid.push({lookback,wickRatio,rsiBuy,rsiSell,closeLoc,rr,bufferAtr,maxHold});
+ for(const lookback of [10,20])for(const wickRatio of [1.5,2])for(const rsiBuy of [35,40])for(const rsiSell of [60,65])for(const closeLoc of [.6,.7])for(const rr of [.4,.6])for(const bufferAtr of [.1])for(const maxHold of [15])grid.push({lookback,wickRatio,rsiBuy,rsiSell,closeLoc,rr,bufferAtr,maxHold});
  const selected:Record<Side,{config:Config;train:Stats;holdout:Stats;trainTrades:Trade[];holdoutTrades:Trade[];score:number}>={} as any;
  for(const side of ["BUY","SELL"] as Side[]){
   let best:any=null;
