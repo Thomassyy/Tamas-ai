@@ -95,10 +95,13 @@ describe("paper-only direction experiment", () => {
   test("keeps BUY entries", () => {
     expect(selectPaperEntryDirection("BUY")).toBe("BUY");
   });
-  test("blocks SELL entries pending more forward evidence", () => {
-    expect(selectPaperEntryDirection("SELL")).toBeNull();
+  test("allows SELL entries to be evaluated by the v4 filters", () => {
+    expect(selectPaperEntryDirection("SELL")).toBe("SELL");
   });
-  test("rejects unknown directions", () => {\n    expect(selectPaperEntryDirection("HOLD")).toBeNull();\n  });\n  test("keeps no-signal as no entry", () => {
+  test("rejects unknown directions", () => {
+    expect(selectPaperEntryDirection("HOLD")).toBeNull();
+  });
+  test("keeps no-signal as no entry", () => {
     expect(selectPaperEntryDirection(null)).toBeNull();
   });
 });
