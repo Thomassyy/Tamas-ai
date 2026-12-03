@@ -118,7 +118,7 @@ export function runVideoStyleBacktest(candles:XauCandle[],cfg:BacktestConfig=DEF
       if(basketDecision.closeBasket){
         for(const p of open){
           const m=basketMark.find(x=>x.id===p.id)!;
-          closed.push({id:p.id,side:p.side,entryTime:p.entryTime,exitTime:bar.time,entry:p.entry,exit:bar.close,stop:p.stop,target:p.target,netR:Number(m.netPnl.toFixed(4)),grossR:Number((m.netPnl+cfg.commissionR).toFixed(4)),exitReason:"BASKET"});
+          closed.push({id:p.id,side:p.side,entryTime:p.entryTime,exitTime:bar.time,entry:p.entry,exit:bar.close,stop:p.stop,target:p.target,netR:Number(m.netPnl.toFixed(4)),grossR:Number((m.netPnl+cfg.commissionR).toFixed(4)),exitReason:"BASKET"});\n          dailyLoss+=Math.max(0,-m.netPnl)*p.risk;
         }
         open=[]; peakBasketR=0;
       }
