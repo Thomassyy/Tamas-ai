@@ -1,5 +1,4 @@
-name: Video-style hedging paper policy
-
+name: Video-style hedging paper policy and backtest
 on:
   push:
     branches:
@@ -7,20 +6,25 @@ on:
     paths:
       - "videoStyleHedgingPolicy.ts"
       - "videoStyleHedgingPolicy.test.ts"
+      - "scripts/backtestVideoStyleXauM1.ts"
+      - "scripts/backtestVideoStyleXauM1.test.ts"
       - ".github/workflows/video-style-hedging.yml"
   pull_request:
     paths:
       - "videoStyleHedgingPolicy.ts"
       - "videoStyleHedgingPolicy.test.ts"
+      - "scripts/backtestVideoStyleXauM1.ts"
+      - "scripts/backtestVideoStyleXauM1.test.ts"
       - ".github/workflows/video-style-hedging.yml"
-
 jobs:
-  policy-tests:
+  policy-and-paper-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - name: Run isolated policy tests
+      - name: Run policy tests
         run: bun test videoStyleHedgingPolicy.test.ts
+      - name: Run historical paper engine tests
+        run: bun test scripts/backtestVideoStyleXauM1.test.ts
