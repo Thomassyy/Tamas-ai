@@ -77,7 +77,7 @@ function analyze(c:Candle[]) {
   return {last,e20,e50,r,a,adx,emaSlope,direction};
 }
 export async function runPaperTradingCycle(candles:Candle[]) {
-  if(!Array.isArray(candles)||candles.length<51||candles.some(x=>![x.time,x.open,x.high,x.low,x.close].every(Number.isFinite)))
+  if(!Array.isArray(candles)||candles.length<80||candles.some(x=>![x.time,x.open,x.high,x.low,x.close].every(Number.isFinite)))
     throw new Error("Paper trading stopped: at least 80 valid M1 candles are required.");
   const c=[...candles].sort((a,b)=>a.time-b.time);
   for(let i=1;i<c.length;i++)if(c[i].time<=c[i-1].time)throw new Error("Paper trading stopped: duplicate candle timestamps.");
