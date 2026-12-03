@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { evaluateLiveXauLayer, type LiveLayerPosition } from "./liveLayerPolicy";
+import { evaluateLiveXauLayer, selectLiveLayerPositions, type LiveLayerPosition } from "./liveLayerPolicy";
 
 const buy = (entryPrice: number, riskPercent = 1): LiveLayerPosition =>
   ({ direction: "BUY", entryPrice, riskPercent });
@@ -94,5 +94,22 @@ describe("live XAUUSD ATR layer gate (pure; no MT5 orders)", () => {
       direction: "SELL", price: 2490, atr: 5, managedPositions: [sell(2500)], accountOpenRiskPercent: 3.99,
     });
     expect(result.allowed).toBe(true);
+  });
+});
+
+
+describe("independent live BUY/SELL hedge baskets", () => {
+  it("keeps opposite-side positions out of the same-side layer ladder", () => {
+    const positions = [buy(2500), sell(2501), buy(2505), sell(2498)];
+    const buyBasket = selectLiveLayerPositions(positions, "BUY");
+    const sellBasket = selectLiveLayerPositions(positions, "SELL");
+    expect(buyBasket.map(p => p.entryPrice)).toEqual([2500, 2505]);
+    expect(sellBasket.map(p => p.entryPrice)).toEqual([2501, 2498]);
+  });
+
+  it("does not mutate the combined position list when selecting a hedge side", () => {
+    const positions = [buy(2500), sell(2501)];
+    expect(selectLiveLayerPositions(positions, "BUY")).toHaveLength(1);
+    expect(positions).toHaveLength(2);
   });
 });
