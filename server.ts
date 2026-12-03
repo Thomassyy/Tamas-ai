@@ -2497,7 +2497,7 @@ async function startServer() {
     void runPaperCycle();
     void runAutonomousXauCycleSafely();
     setInterval(() => void runPaperCycle(), 60_000);
-    setInterval(() => void runAutonomousXauCycleSafely(), 60_000);
+    setInterval(() => void runAutonomousXauCycleSafely(), 1_000);
   });
 }
 
