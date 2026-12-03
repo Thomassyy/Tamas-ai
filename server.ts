@@ -5,6 +5,7 @@ import path from "path";
 import fs from "fs";
 import { GoogleGenAI, Type } from "@google/genai";
 import type { Content, FunctionDeclaration, Part } from "@google/genai";
+import { analyzeCandles, parseOhlcText } from "./candleIntelligence";
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === "production";
@@ -1189,6 +1190,9 @@ async function startServer() {
     const rawMessages = Array.isArray(body.messages) ? body.messages.slice(-30) : [];
     const attachment = body.attachment ?? null;
     const appContext = body.appContext ?? {};
+    // OHLC CSV/JSON input is evaluated deterministically before the vision/LLM review.
+    const parsedCandles = parseOhlcText(marketDataText);
+    const candleAnalysis = parsedCandles.length >= 3 ? analyzeCandles(parsedCandles) : null;
 
     if (rawMessages.length === 0 && !attachment) {
       res.status(400).json({ error: "Üres üzenetet nem lehet elküldeni." });
@@ -1746,12 +1750,15 @@ async function startServer() {
       "Futtass önálló XAUUSD piaci, grafikon- és portfólióelemzést a TAMÁS AI eszközeivel!",
       instruction ? `Felhasználói kérés: ${instruction}` : "",
       marketDataText ? `Piaci adatok / árfolyamkontextus:\n${marketDataText}` : "",
+      candleAnalysis ? `Deterministikus OHLC gyertyaelemzés (${candleAnalysis.candleCount} gyertya): ${JSON.stringify(candleAnalysis)}` : "",
       "Lépések, amelyeket önállóan elvégezhetsz:",
       "1. Kérdezd le a kereskedési naplót (get_trading_journal_and_stats) és a megőrzött tanulságokat (get_retained_lessons).",
-      "2. Elemezd a grafikont / piaci adatokat a meglévő tapasztalatok tükrében.",
-      "3. Ha új, hasznos tapasztalatot vagy hibamegelőző szabályt azonosítasz, mentsd el (save_trading_lesson).",
-      "4. Ha a piaci kép tiszta és a felhasználó nyitást/zárást vár tőled (és az önálló működés aktív), hívd meg a megfelelő eszközt (open_xau_position / close_xau_position), amely a szerveroldali kockázatvédelmen és MT5 biztonsági kapun keresztül fut.",
-      "5. Foglald össze magyarul világosan, mit állapítottál meg és milyen műveleteket hajtottál végre vagy blokkolt a biztonsági kapu.",
+      "2. Elemezd a grafikont / piaci adatokat a meglévő tapasztalatok tükrében. OHLC-adatok esetén használd a determinisztikus mintafelismerés eredményét, és különítsd el a tényt a feltételezéstől.",
+      "3. Vizsgáld a trendet, ATR-volatilitást, RSI-t, EMA20/EMA50 viszonyt, gyertyaalakzatokat, kitörés/visszateszt lehetőségét és a hamis jelzéseket. Egyetlen gyertyaalakzat önmagában nem elég belépéshez.",
+      "4. A confidenceScore nem nyerési valószínűség. Soha ne állíts 75%-os vagy más win rate-et mérési bizonyíték nélkül. Csak lezárt, költségekkel korrigált és időben elkülönített tesztekből szabad nyerési arányt számítani.",
+      "5. Ha új, hasznos tapasztalatot vagy hibamegelőző szabályt azonosítasz, mentsd el (save_trading_lesson).
+      "6. Ne javasolj éles ügyletet pusztán gyertyaalakzat alapján. A valós MT5 végrehajtás csak külön engedélyezett szerveroldali biztonsági kapun keresztül történhet.",
+      "7. Foglald össze magyarul világosan, mit állapítottál meg, milyen mintát találtál, milyen bizonytalanságok maradtak és milyen tanulságot érdemes megőrizni.",
     ]
       .filter(Boolean)
       .join("\n\n");
