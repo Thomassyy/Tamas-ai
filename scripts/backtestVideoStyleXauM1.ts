@@ -1,3 +1,4 @@
+import { readFile, writeFile } from "node:fs/promises";
 import {
   evaluateBasketExit,
   evaluateVideoStyleLayer,
@@ -139,3 +140,37 @@ export function runVideoStyleBacktest(candles:XauCandle[],cfg:BacktestConfig=DEF
   const buy=closed.filter(t=>t.side==="BUY"),sell=closed.filter(t=>t.side==="SELL");
   return {candles:candles.length,gaps:candles.slice(1).filter((c,i)=>c.time-candles[i].time>60).length,buy:stats(buy),sell:stats(sell),combined:stats(closed),trades:closed,assumptions:["ADX/DI + EMA20/50 + RSI14 + 3-bar breakout is an explicit approximation, not the video's source strategy.","Entry at next M1 open; BUY pays ask and SELL pays bid via half-spread plus slippage.","Exit at bid for BUY and ask for SELL; stop wins when SL and TP are both touched in one candle.","Input OHLC is treated as mid-price; spread is applied to both entry/exit quotes and intrabar stop/target checks.","Fixed spread fallback, per-side slippage, and commission in R are configurable; basket thresholds are simulated in R units, not broker cash.","Risk is capped by the paper policy; no MT5 order API is called.","Open positions are marked to market at the final candle; not treated as realized strategy performance."]};
 }
+
+export function parseXauM1Csv(source:string):XauCandle[]{
+  const lines=source.replace(/^\\uFEFF/,"").trim().split(/\\r?\\n/);
+  if(lines.length<351)throw new Error("A CSV-nek fejlécet és legalább 350 gyertyát kell tartalmaznia.");
+  const headers=lines[0].split(",").map(x=>x.trim().toLowerCase());
+  const find=(names:string[])=>{const i=headers.findIndex(h=>names.includes(h));if(i<0)throw new Error("Hiányzó CSV oszlop: "+names.join("/"));return i;};
+  const ti=find(["datetime","timestamp","time","date"]),oi=find(["open"]),hi=find(["high"]),li=find(["low"]),ci=find(["close"]);
+  const si=headers.findIndex(h=>["spread","spread_price"].includes(h));
+  const rows:XauCandle[]=[];
+  for(let n=1;n<lines.length;n++){
+    if(!lines[n].trim())continue;
+    const cells=lines[n].split(","),raw=(cells[ti]??"").trim();
+    const parsed=/^\\d{10,13}$/.test(raw)?Number(raw):Date.parse(raw);
+    if(!Number.isFinite(parsed))throw new Error("Hibás időbélyeg a CSV "+(n+1)+". sorában.");
+    const time=Math.floor(parsed>1e12?parsed/1000:parsed);
+    const vals=[oi,hi,li,ci].map(i=>Number(cells[i]));
+    const [open,high,low,close]=vals;
+    const spread=si>=0?Number(cells[si]):undefined;
+    if(!vals.every(Number.isFinite)||Math.min(...vals)<=0||high<Math.max(open,close,low)||low>Math.min(open,close,high)||(spread!==undefined&&(!Number.isFinite(spread)||spread<0)))throw new Error("Hibás OHLC/spread a CSV "+(n+1)+". sorában.");
+    rows.push({time,open,high,low,close,...(spread===undefined?{}:{spread})});
+  }
+  rows.sort((a,b)=>a.time-b.time);
+  for(let i=1;i<rows.length;i++)if(rows[i].time<=rows[i-1].time)throw new Error("Ismétlődő időbélyeg a CSV-ben.");
+  return rows;
+}
+async function main(){
+  const input=process.argv[2]??"data/XAUUSD_M1.csv";
+  const output=process.argv[3]??"video-style-xau-backtest.json";
+  const candles=parseXauM1Csv(await readFile(input,"utf8"));
+  const report=runVideoStyleBacktest(candles);
+  await writeFile(output,JSON.stringify(report,null,2));
+  process.stdout.write(JSON.stringify({candles:report.candles,gaps:report.gaps,buy:report.buy,sell:report.sell,combined:report.combined,assumptions:report.assumptions},null,2)+"\\n");
+}
+if(import.meta.main)main().catch(error=>{process.stderr.write(String(error?.stack??error)+"\\n");process.exit(1);});
