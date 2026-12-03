@@ -112,7 +112,7 @@ export async function runPaperTradingCycle(candles:Candle[]) {
         strategy_version TEXT NOT NULL,
         exit_time TIMESTAMPTZ,
         exit_price NUMERIC,
-        outcome TEXT CHECK (outcome IN ('SL', 'TP')),
+        outcome TEXT CHECK (outcome IN ('SL', 'TP', 'TIME')),
         r_multiple NUMERIC,
         ambiguous_bar BOOLEAN NOT NULL DEFAULT FALSE,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -141,26 +141,42 @@ export async function runPaperTradingCycle(candles:Candle[]) {
       CREATE INDEX IF NOT EXISTS paper_learning_audit_owner_created_idx
         ON paper_learning_audit(owner_id, created_at DESC);
     `);
+    // Upgrade existing Render databases so time-based exits are represented honestly.
+    await client.query(`DO $ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='paper_trades'::regclass AND conname='paper_trades_outcome_check' AND pg_get_constraintdef(oid) NOT LIKE '%TIME%') THEN
+        ALTER TABLE paper_trades DROP CONSTRAINT paper_trades_outcome_check;
+      END IF;
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='paper_trades'::regclass AND conname='paper_trades_outcome_check') THEN
+        ALTER TABLE paper_trades ADD CONSTRAINT paper_trades_outcome_check CHECK (outcome IN ('SL','TP','TIME'));
+      END IF;
+    END $;`);
     await client.query("INSERT INTO app_users(owner_id) VALUES($1) ON CONFLICT DO NOTHING",[ownerId]);
     const opened=await client.query("SELECT * FROM paper_trades WHERE owner_id=$1 AND status='OPEN' AND strategy_version=$2 FOR UPDATE",[ownerId,strategyVersion]);
     const closedIds:string[]=[];
     for(const t of opened.rows) {
       const after=c.filter(x=>x.time>Math.floor(new Date(t.entry_time).getTime()/1000));
-      for(const bar of after) {
+      for(let afterIndex=0;afterIndex<after.length;afterIndex++) {
+        const bar=after[afterIndex];
         const sl=t.direction==="BUY"?bar.low<=Number(t.stop_loss):bar.high>=Number(t.stop_loss);
         const tp=t.direction==="BUY"?bar.high>=Number(t.take_profit):bar.low<=Number(t.take_profit);
-        if(!sl&&!tp)continue;
-        const outcome=sl?"SL":"TP",r=sl?-1:2,ambiguous=sl&&tp;
+        // A paper position must not remain open indefinitely: expire after 15 completed M1 bars.
+        const timedOut=!sl&&!tp&&afterIndex>=14;
+        if(!sl&&!tp&&!timedOut)continue;
+        const outcome=sl?"SL":tp?"TP":"TIME",exitPrice=sl?Number(t.stop_loss):tp?Number(t.take_profit):bar.close;
+        const riskDistance=Math.abs(Number(t.entry_price)-Number(t.stop_loss));
+        const directionalMove=t.direction==="BUY"?exitPrice-Number(t.entry_price):Number(t.entry_price)-exitPrice;
+        const r=sl?-1:tp?2:(riskDistance>0?Number((directionalMove/riskDistance).toFixed(4)):0);
+        const ambiguous=sl&&tp,won=r>0;
         await client.query("UPDATE paper_trades SET status='CLOSED',exit_time=to_timestamp($2),exit_price=$3,outcome=$4,r_multiple=$5,ambiguous_bar=$6,updated_at=NOW() WHERE id=$1",
-          [t.id,bar.time,sl?Number(t.stop_loss):Number(t.take_profit),outcome,r,ambiguous]);
-        const lesson={title:sl?"Szimulált veszteség tanulsága":"Sikeres M1 trendkitörési minta",
-          category:sl?"Hiba elkerülése":"Sikeres minta",
-          description:"Lezárt "+t.direction+" ügylet: "+outcome+", R="+r+". EMA20/50="+Number(t.ema20).toFixed(2)+"/"+Number(t.ema50).toFixed(2)+", RSI="+Number(t.rsi14).toFixed(1)+", ATR="+Number(t.atr14).toFixed(2)+"."+(ambiguous?" Az SL és TP ugyanazon gyertyán érintett volt; konzervatívan az SL számított.":""),
+          [t.id,bar.time,exitPrice,outcome,r,ambiguous]);
+        const lesson={title:won?"Pozitív papírügylet tanulsága":"Vesztes vagy nullás papírügylet tanulsága",
+          category:won?"Eredményes minta":"Kockázat és kilépés",
+          description:"Lezárt "+t.direction+" ügylet: "+outcome+", R="+r+". EMA20/50="+Number(t.ema20).toFixed(2)+"/"+Number(t.ema50).toFixed(2)+", RSI="+Number(t.rsi14).toFixed(1)+", ATR="+Number(t.atr14).toFixed(2)+"."+(ambiguous?" Az SL és TP ugyanazon gyertyán érintett volt; konzervatívan az SL számított.":timedOut?" A 15. lezárt M1 gyertyán időkorlát miatt zárult, a tényleges irányított ármozgás alapján számított R-értékkel.":""),
           source:"AI elemzés",createdAt:Date.now(),outcome,rMultiple:r,strategyVersion};
         await client.query("INSERT INTO trading_lessons(id,owner_id,lesson_data) VALUES($1,$2,$3::jsonb) ON CONFLICT(id) DO NOTHING",
           ["paper-"+t.id,ownerId,JSON.stringify(lesson)]);
         await client.query("INSERT INTO paper_learning_state(owner_id,closed_count,win_count,loss_count,cumulative_r,confidence_adjustment,last_learning_at) VALUES($1,1,$2,$3,$4,$5,NOW()) ON CONFLICT(owner_id) DO UPDATE SET closed_count=paper_learning_state.closed_count+1,win_count=paper_learning_state.win_count+EXCLUDED.win_count,loss_count=paper_learning_state.loss_count+EXCLUDED.loss_count,cumulative_r=paper_learning_state.cumulative_r+EXCLUDED.cumulative_r,confidence_adjustment=GREATEST(-10,LEAST(10,paper_learning_state.confidence_adjustment+EXCLUDED.confidence_adjustment)),last_learning_at=NOW(),updated_at=NOW()",
-          [ownerId,sl?0:1,sl?1:0,r,sl?-0.25:0.25]);
+          [ownerId,won?1:0,won?0:1,r,won?0.25:-0.25]);
         await client.query("INSERT INTO paper_learning_audit(owner_id,event_type,event_data) VALUES($1,'PAPER_TRADE_CLOSED',$2::jsonb)",
           [ownerId,JSON.stringify({tradeId:t.id,outcome,r,ambiguous,strategyVersion})]);
         closedIds.push(String(t.id));break;
@@ -184,7 +200,7 @@ export async function runPaperTradingCycle(candles:Candle[]) {
         [id,ownerId,signalId,paperDirection,a.last.time,a.last.close,sl,tp,a.e20,a.e50,a.r,a.a,confidence,strategyVersion]);
       if(ins.rowCount){openedId=id;await client.query("INSERT INTO paper_learning_audit(owner_id,event_type,event_data) VALUES($1,'PAPER_TRADE_OPENED',$2::jsonb)",[ownerId,JSON.stringify({id,signalId,direction:a.direction,entry:a.last.close,sl,tp,confidence,strategyVersion})]);}
     }
-    const stats=await client.query("SELECT COUNT(*) FILTER(WHERE status='OPEN')::int AS open_count,COUNT(*) FILTER(WHERE status='CLOSED')::int AS closed_count,COUNT(*) FILTER(WHERE outcome='TP')::int AS wins,COALESCE(SUM(r_multiple) FILTER(WHERE status='CLOSED'),0)::float AS cumulative_r FROM paper_trades WHERE owner_id=$1 AND strategy_version=$2",[ownerId,strategyVersion]);
+    const stats=await client.query("SELECT COUNT(*) FILTER(WHERE status='OPEN')::int AS open_count,COUNT(*) FILTER(WHERE status='CLOSED')::int AS closed_count,COUNT(*) FILTER(WHERE outcome='TP' OR (outcome='TIME' AND r_multiple>0))::int AS wins,COALESCE(SUM(r_multiple) FILTER(WHERE status='CLOSED'),0)::float AS cumulative_r FROM paper_trades WHERE owner_id=$1 AND strategy_version=$2",[ownerId,strategyVersion]);
     const learning=await client.query("SELECT closed_count,last_learning_at,confidence_adjustment FROM paper_learning_state WHERE owner_id=$1",[ownerId]);
     await client.query("INSERT INTO paper_learning_audit(owner_id,event_type,event_data) VALUES($1,'PAPER_CYCLE_COMPLETED',$2::jsonb)",[ownerId,JSON.stringify({candleTime:a.last.time,signal:a.direction,openedId,closedIds,layerDecision})]);
     await client.query("COMMIT");
