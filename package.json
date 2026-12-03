@@ -12,7 +12,8 @@
     "lint": "tsc --noEmit",
     "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android",
-    "test": "bun test"
+    "test": "bun test",
+    "backtest:xauusd": "bun scripts/backtest-xauusd.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
