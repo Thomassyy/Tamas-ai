@@ -11,7 +11,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:paper": "bun test paperLayerPolicy.test.ts",
-    "test:live-layer": "bun test liveLayerPolicy.test.ts"
+    "test:live-layer": "bun test liveLayerPolicy.test.ts",
+    "backtest:xau": "bun run scripts/backtestXauM1.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
