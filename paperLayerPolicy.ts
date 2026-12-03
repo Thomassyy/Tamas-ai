@@ -70,7 +70,7 @@ export function evaluatePaperLayerEntry(input: {
   return { allowed: true, reason: "ONE_ATR_STEP_CONFIRMED", favorableMove, referencePrice };
 }
 
-/** Experimental paper-only entry filter: current sample showed weak SELL results. */
+/** Paper-only direction selector. BUY and SELL are evaluated independently by the v4 quality filters. */
 export function selectPaperEntryDirection(direction: string | null | undefined): XauDirection | null {
-  return direction === "BUY" ? "BUY" : null;
+  return direction === "BUY" || direction === "SELL" ? direction : null;
 }
