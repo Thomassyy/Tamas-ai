@@ -2108,7 +2108,7 @@ async function startServer() {
       architectureNotes: [
         "Automatikusan választott Take Profit: minden új megbízásnál a rendszer automatikusan is kiválaszthatja a Take Profit szintet a belépő és a Stop Loss alapján legalább 1:2 kockázat/nyereség aránnyal.",
         "Minimum 1:2 kockázat/nyereség arány és kötelező Stop Loss: 1:2 alatti vagy Stop Loss nélküli pozíciót a szerver azonnal elutasít.",
-        "Több pozíció nyitásának lehetősége: nincs előre rögzített darabszám-korlát, amíg az egyedi kockázat <= 1%, az összesített nyitott kockázat <= 5%, a napi veszteség < 5%.",
+        "Többrétegű XAUUSD pozíciókezelés: legfeljebb 5 egyidejű XAUUSD pozíció (a nyitott pozíciók és függő megbízások együtt számítanak), pozíciónként legfeljebb 1%, összesített nyitott kockázat legfeljebb 5%, napi veszteséglimit 5%.",
         "A valós Vantage MT5 végrehajtás csak a bridge oldali két külön engedélyezés és a szerveroldali HTTPS URL, token, READY és VANTAGE_MT5_EXECUTION_ENABLED=\"true\" együttes teljesülésekor aktiválható.",
       ],
       securityChecklist: [
@@ -2128,7 +2128,7 @@ async function startServer() {
           id: "aggregate-open-risk",
           label: "Ügyletenként max. 1%, összesen max. 5% kockázat (AI által nem módosítható)",
           passed: true,
-          detail: "Több pozíció is nyitható darabszám-korlát nélkül, de a nyitott pozíciók tervezett és összevont Stop Loss kockázata sosem lépheti túl az 5%-ot.",
+          detail: "Több pozíció is nyitható, legfeljebb 5 egyidejű XAUUSD pozícióig (a függő megbízásokkal együtt); a pozíciónkénti 1%-os és az összesített 5%-os Stop Loss kockázati korlát kötelező.",
         },
         {
           id: "immutable-daily-loss",
@@ -2208,7 +2208,7 @@ async function startServer() {
         "Elemezd az alábbi naplózott XAUUSD (arany) kereskedési ügyleteket, statisztikákat és korábban megőrzött tanulságokat magyar nyelven.",
         "FONTOS KOCKÁZATI SZABÁLYOK (MEGVÁLTOZTATHATATLAN):",
         "- Automatikusan választott Take Profit és kötelező minimum 1:2 kockázat/nyereség arány.",
-        "- Több pozíció nyitásának lehetősége (nincs max. pozíciószám-korlát).",
+        "- Többrétegű pozíciókezelés legfeljebb 5 egyidejű XAUUSD pozícióval (a függő megbízásokkal együtt).",
         "- Ügyletenként legfeljebb 1% tervezett kockázat, és az ÖSSZES nyitott pozíció együttes kockázata sem haladhatja meg az 5%-ot.",
         "- Napi maximális veszteség 5%.",
         "- A kockázati limiteket az AI SOHA nem módosíthatja.",
