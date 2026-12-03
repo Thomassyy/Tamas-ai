@@ -4,7 +4,7 @@ import { evaluatePaperLayerEntry, selectPaperEntryDirection } from "../paperLaye
 
 type Candle = { time:number; open:number; high:number; low:number; close:number };
 const ownerId = "owner";
-const strategyVersion = "xau-m1-ema20-ema50-rsi14-atr14-long-only-paper-experiment-v3";
+const strategyVersion = "xau-m1-ema20-ema50-rsi14-atr14-adx-breakout-paper-v4";
 let pool:Pool|undefined;
 function database():Pool {
   if(!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not configured");
@@ -24,18 +24,61 @@ function rsi(v:number[]):number {
   return al===0?(ag===0?50:100):100-100/(1+ag/al);
 }
 function analyze(c:Candle[]) {
-  if(c.length<51)return null;
-  const v=c.map(x=>x.close),last=c[c.length-1],prev=c[c.length-2];
+  if(c.length<80)return null;
+  const v=c.map(x=>x.close),last=c[c.length-1];
   const e20=ema(v,20),e50=ema(v,50),r=rsi(v);
-  const tr=c.slice(1).map((x,i)=>Math.max(x.high-x.low,Math.abs(x.high-c[i].close),Math.abs(x.low-c[i].close)));
-  const a=tr.slice(-14).reduce((x,y)=>x+y,0)/14;
-  const direction=last.close>e20&&e20>e50&&r>=50&&r<=70&&last.close>prev.high?"BUY":
-    last.close<e20&&e20<e50&&r<=50&&r>=30&&last.close<prev.low?"SELL":null;
-  return {last,e20,e50,r,a,direction};
+  const ranges=c.slice(1).map((x,i)=>Math.max(x.high-x.low,Math.abs(x.high-c[i].close),Math.abs(x.low-c[i].close)));
+  const a=ranges.slice(-14).reduce((x,y)=>x+y,0)/14;
+  if(!Number.isFinite(a)||a<=0)return null;
+
+  // Wilder-style directional movement / ADX. Require a directional market,
+  // rather than taking every EMA crossover or one-candle spike.
+  const trs:number[]=[],plusDm:number[]=[],minusDm:number[]=[];
+  for(let i=1;i<c.length;i++){
+    const up=c[i].high-c[i-1].high,down=c[i-1].low-c[i].low;
+    trs.push(Math.max(c[i].high-c[i].low,Math.abs(c[i].high-c[i-1].close),Math.abs(c[i].low-c[i-1].close)));
+    plusDm.push(up>down&&up>0?up:0);
+    minusDm.push(down>up&&down>0?down:0);
+  }
+  const period=14;
+  let trSum=trs.slice(0,period).reduce((x,y)=>x+y,0);
+  let plusSum=plusDm.slice(0,period).reduce((x,y)=>x+y,0);
+  let minusSum=minusDm.slice(0,period).reduce((x,y)=>x+y,0);
+  const dx:number[]=[];
+  const pushDx=()=>{
+    const p=trSum>0?100*plusSum/trSum:0,m=trSum>0?100*minusSum/trSum:0;
+    dx.push(p+m>0?100*Math.abs(p-m)/(p+m):0);
+  };
+  pushDx();
+  for(let i=period;i<trs.length;i++){
+    trSum=trSum-trSum/period+trs[i];
+    plusSum=plusSum-plusSum/period+plusDm[i];
+    minusSum=minusSum-minusSum/period+minusDm[i];
+    pushDx();
+  }
+  if(dx.length<period)return null;
+  let adx=dx.slice(0,period).reduce((x,y)=>x+y,0)/period;
+  for(let i=period;i<dx.length;i++)adx=(adx*(period-1)+dx[i])/period;
+
+  const prior=c.slice(-4,-1);
+  const priorHigh=Math.max(...prior.map(x=>x.high));
+  const priorLow=Math.min(...prior.map(x=>x.low));
+  const candleRange=last.high-last.low;
+  const body=Math.abs(last.close-last.open);
+  const closeLocation=candleRange>0?(last.close-last.low)/candleRange:0.5;
+  const priorE20=ema(v.slice(0,-5),20);
+  const emaSlope=e20-priorE20;
+  const validCandle=body>=a*0.25&&body<=a*1.5&&candleRange>0;
+  const buy=last.close>e20&&e20>e50&&emaSlope>0&&r>=52&&r<=68&&adx>=18&&
+    last.close>priorHigh&&validCandle&&closeLocation>=0.65;
+  const sell=last.close<e20&&e20<e50&&emaSlope<0&&r>=32&&r<=48&&adx>=18&&
+    last.close<priorLow&&validCandle&&closeLocation<=0.35;
+  const direction=buy?"BUY":sell?"SELL":null;
+  return {last,e20,e50,r,a,adx,emaSlope,direction};
 }
 export async function runPaperTradingCycle(candles:Candle[]) {
   if(!Array.isArray(candles)||candles.length<51||candles.some(x=>![x.time,x.open,x.high,x.low,x.close].every(Number.isFinite)))
-    throw new Error("Paper trading stopped: incomplete M1 candle data.");
+    throw new Error("Paper trading stopped: at least 80 valid M1 candles are required.");
   const c=[...candles].sort((a,b)=>a.time-b.time);
   for(let i=1;i<c.length;i++)if(c[i].time<=c[i-1].time)throw new Error("Paper trading stopped: duplicate candle timestamps.");
   const a=analyze(c);if(!a||a.a<=0)throw new Error("Paper trading stopped: indicators unavailable.");
