@@ -78,11 +78,16 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
   ]);
   if(feed.symbol!=="XAUUSD"||feed.mode!=="READ_ONLY"||feed.closedCandlesOnly!==true||!Array.isArray(feed.candles))
     throw new Error("Az XAUUSD lezárt M1 gyertyaadat nem hitelesíthető.");
-  if(risk.mode!=="READ_ONLY"||risk.source!=="MT5_ACCOUNT_AND_HISTORY"||risk.riskComplete!==true||
-     !Number.isFinite(risk.balance)||Number(risk.balance)<=0||
-     !Number.isFinite(risk.dailyLossPercent)||!Number.isFinite(risk.openRiskPercent)||
-     !Array.isArray(risk.positions)||!Array.isArray(risk.pendingOrders))
-    throw new Error("Az MT5 hitelesített kockázati állapota hiányos.");
+  const riskProblems:string[]=[];
+  if(risk.mode!=="READ_ONLY") riskProblems.push("mode");
+  if(risk.source!=="MT5_ACCOUNT_AND_HISTORY") riskProblems.push("source");
+  if(risk.riskComplete!==true) riskProblems.push("riskComplete=false");
+  if(!Number.isFinite(risk.balance)||Number(risk.balance)<=0) riskProblems.push("balance");
+  if(!Number.isFinite(risk.dailyLossPercent)) riskProblems.push("dailyLossPercent");
+  if(!Number.isFinite(risk.openRiskPercent)) riskProblems.push("openRiskPercent");
+  if(!Array.isArray(risk.positions)) riskProblems.push("positions");
+  if(!Array.isArray(risk.pendingOrders)) riskProblems.push("pendingOrders");
+  if(riskProblems.length) throw new Error("Az MT5 hitelesített kockázati állapota hiányos: "+riskProblems.join(", ")+". Új ügylet biztonsági okból tiltva.");
   if(Number(risk.dailyLossPercent)>=MAX_DAILY_LOSS_PERCENT)
     return {state:"DAILY_STOP",message:"Az 5%-os napi veszteséglimit elérve; új belépés tiltva."};
 
