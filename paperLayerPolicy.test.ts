@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluatePaperLayerEntry, type PaperLayerPosition } from "./paperLayerPolicy";
+import { evaluatePaperLayerEntry, selectPaperEntryDirection, type PaperLayerPosition } from "./paperLayerPolicy";
 
 const buy = (entryPrice: number, riskPercent = 1): PaperLayerPosition =>
   ({ direction: "BUY", entryPrice, riskPercent });
@@ -87,5 +87,18 @@ describe("XAUUSD ATR paper-layer policy", () => {
       ...base, openPositions: [buy(1996, 0.5), buy(1997, 0.5), buy(1998, 0.5), buy(1999, 0.5), buy(2000, 0.5)],
     });
     expect(result.reason).toBe("MAX_POSITIONS");
+  });
+});
+
+
+describe("paper-only direction experiment", () => {
+  it("keeps BUY entries", () => {
+    expect(selectPaperEntryDirection("BUY")).toBe("BUY");
+  });
+  it("blocks SELL entries pending more forward evidence", () => {
+    expect(selectPaperEntryDirection("SELL")).toBeNull();
+  });
+  it("keeps no-signal as no entry", () => {
+    expect(selectPaperEntryDirection(null)).toBeNull();
   });
 });
