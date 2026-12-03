@@ -1,4 +1,5 @@
 import os
+import asyncio
 import math
 from datetime import datetime, timezone, timedelta
 from typing import Any
@@ -14,6 +15,15 @@ PASSWORD = os.environ.get("MT5_PASSWORD", "").strip()
 SERVER = os.environ.get("MT5_SERVER", "").strip()
 TERMINAL_PATH = os.environ.get("MT5_TERMINAL_PATH", "").strip()
 app = FastAPI(title="TAMAS AI - MT5 Guarded Execution Bridge", version="1.1.0")
+
+# MT5 Python API is process-global. Serialize endpoint requests so concurrent
+# polling (e.g. candles + risk-state) cannot race initialize()/shutdown().
+_mt5_request_lock = asyncio.Lock()
+
+@app.middleware("http")
+async def serialize_mt5_requests(request, call_next):
+    async with _mt5_request_lock:
+        return await call_next(request)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
 def authorize(authorization: str | None) -> None:
