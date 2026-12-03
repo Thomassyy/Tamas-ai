@@ -6,7 +6,8 @@ on:
       - feature/persistent-memory-postgres
       - feature/postgres-memory-api
       - mt5-riskstate-render-integration
-      - feature/xau-atr-layered-engine\n      - feature/video-style-hedging-paper-engine
+      - feature/xau-atr-layered-engine
+      - feature/video-style-hedging-paper-engine
   workflow_dispatch:
 
 jobs:
