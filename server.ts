@@ -1190,11 +1190,6 @@ async function startServer() {
     const rawMessages = Array.isArray(body.messages) ? body.messages.slice(-30) : [];
     const attachment = body.attachment ?? null;
     const appContext = body.appContext ?? {};
-    const parsedCandles = parseOhlcText(marketDataText);
-    const candleAnalysis = parsedCandles.length >= 3 ? analyzeCandles(parsedCandles) : null;
-    // OHLC CSV/JSON input is evaluated deterministically before the vision/LLM review.
-    const parsedCandles = parseOhlcText(marketDataText);
-    const candleAnalysis = parsedCandles.length >= 3 ? analyzeCandles(parsedCandles) : null;
 
     if (rawMessages.length === 0 && !attachment) {
       res.status(400).json({ error: "Üres üzenetet nem lehet elküldeni." });
@@ -1714,6 +1709,9 @@ async function startServer() {
     const marketDataText = String(body.marketDataText ?? "").trim();
     const chartImage = body.chartImage ?? null;
     const appContext = body.appContext ?? {};
+    // Evaluate structured OHLC input before asking the model to interpret it.
+    const parsedCandles = parseOhlcText(marketDataText);
+    const candleAnalysis = parsedCandles.length >= 3 ? analyzeCandles(parsedCandles) : null;
 
     if (!instruction && !marketDataText && !chartImage) {
       res.status(400).json({
