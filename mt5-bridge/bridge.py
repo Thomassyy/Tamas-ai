@@ -34,7 +34,7 @@ def connect() -> None:
     # Bind the Python API to the exact installed terminal instead of relying on
     # MetaTrader5's implicit terminal discovery (which can attach to no terminal
     # or the wrong instance when multiple terminals are installed).
-    terminal_path = TERMINAL_PATH or r"C:\\Program Files\\MetaTrader 5\\terminal64.exe"
+    terminal_path = TERMINAL_PATH or r"C:\Program Files\MetaTrader 5\terminal64.exe"
     if not os.path.isfile(terminal_path):
         raise HTTPException(status_code=503, detail=f"MT5 terminal executable not found: {terminal_path}")
     kwargs: dict[str, Any] = {"path": terminal_path, "timeout": 60000}
