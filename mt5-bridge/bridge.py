@@ -259,6 +259,7 @@ def risk_state(authorization: str | None = Header(default=None)):
             raise HTTPException(status_code=503, detail="Invalid account balance or equity; risk snapshot unavailable")
 
         position_rows = []
+        risk_issues = []
         total_open_risk = 0.0
         risk_complete = True
         for position in positions:
@@ -273,12 +274,15 @@ def risk_state(authorization: str | None = Header(default=None)):
             )
             if not valid_risk_snapshot(position_direction, entry, stop, volume):
                 risk_complete = False
+                reason = "MISSING_STOP_LOSS" if stop <= 0 else "INVALID_POSITION_RISK_INPUT"
+                risk_issues.append({"kind": "position", "ticket": int(position.ticket), "symbol": symbol, "reason": reason, "stopLoss": stop})
                 risk_amount = None
             else:
                 order_type = mt5.ORDER_TYPE_BUY if position_direction == "BUY" else mt5.ORDER_TYPE_SELL
                 raw_risk = mt5.order_calc_profit(order_type, symbol, volume, entry, stop)
                 if raw_risk is None or not math.isfinite(float(raw_risk)):
                     risk_complete = False
+                    risk_issues.append({"kind": "position", "ticket": int(position.ticket), "symbol": symbol, "reason": "MT5_STOP_LOSS_CALCULATION_FAILED", "stopLoss": stop})
                     risk_amount = None
                 else:
                     # A stop moved into profit is valid and contributes zero downside risk.
@@ -324,12 +328,15 @@ def risk_state(authorization: str | None = Header(default=None)):
                 pending_side = None
             if not valid_risk_snapshot(pending_direction, entry, stop, volume, require_adverse_stop=True):
                 risk_complete = False
+                reason = "MISSING_PENDING_ORDER_STOP_LOSS" if stop <= 0 else "INVALID_PENDING_ORDER_RISK_INPUT"
+                risk_issues.append({"kind": "pending_order", "ticket": int(order.ticket), "symbol": symbol, "reason": reason, "stopLoss": stop})
                 risk_amount = None
             else:
                 raw_risk = mt5.order_calc_profit(pending_side, symbol, volume, entry, stop)
                 if raw_risk is None or not math.isfinite(float(raw_risk)) or float(raw_risk) >= 0:
                     # A pending order must have an adverse stop that produces a loss at its entry.
                     risk_complete = False
+                    risk_issues.append({"kind": "pending_order", "ticket": int(order.ticket), "symbol": symbol, "reason": "PENDING_ORDER_STOP_LOSS_CALCULATION_FAILED", "stopLoss": stop})
                     risk_amount = None
                 else:
                     risk_amount = abs(float(raw_risk))
@@ -364,6 +371,7 @@ def risk_state(authorization: str | None = Header(default=None)):
             "openRiskAmount": total_open_risk if risk_complete else None,
             "openRiskPercent": total_open_risk / balance * 100.0 if risk_complete else None,
             "riskComplete": risk_complete,
+            "riskIssues": risk_issues,
             "positions": position_rows,
             "positionCount": len(position_rows),
             "pendingOrders": pending_rows,
