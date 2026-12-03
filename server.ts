@@ -1190,6 +1190,8 @@ async function startServer() {
     const rawMessages = Array.isArray(body.messages) ? body.messages.slice(-30) : [];
     const attachment = body.attachment ?? null;
     const appContext = body.appContext ?? {};
+    const parsedCandles = parseOhlcText(marketDataText);
+    const candleAnalysis = parsedCandles.length >= 3 ? analyzeCandles(parsedCandles) : null;
     // OHLC CSV/JSON input is evaluated deterministically before the vision/LLM review.
     const parsedCandles = parseOhlcText(marketDataText);
     const candleAnalysis = parsedCandles.length >= 3 ? analyzeCandles(parsedCandles) : null;
