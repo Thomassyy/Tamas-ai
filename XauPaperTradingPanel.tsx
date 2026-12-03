@@ -102,7 +102,7 @@ export function XauPaperTradingPanel() {
       }catch(e){if(!stopped)setError(e instanceof Error?e.message:"Piaci adat hiba");}
       finally{busy=false;}
     };
-    void poll(); const id=window.setInterval(()=>void poll(),5000);
+    void poll(); const id=window.setInterval(()=>void poll(),1000);
     return()=>{stopped=true;window.clearInterval(id);};
   },[enabled]);
 
