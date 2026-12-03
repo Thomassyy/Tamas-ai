@@ -83,7 +83,9 @@ function summarize(trades:Trade[]) {
 export function runBacktest(candles:Candle[]) {
   if(candles.length<100) throw new Error("At least 100 valid candles are required.");
   const trades:Trade[]=[]; let open:Trade[]=[];
-  // A 250-bar rolling warm-up keeps EMA/RSI/ADX initialization error negligible\n  // while avoiding quadratic work over multi-month M1 histories.\n  for(let i=250;i<candles.length-1;i++){
+  // A 250-bar rolling warm-up keeps EMA/RSI/ADX initialization error negligible.
+  // It avoids quadratic work over multi-month M1 histories.
+  for (let i = 250; i < candles.length - 1; i++) {
     const bar=candles[i];
     for(const t of open){
       const sl=t.direction==="BUY"?bar.low<=t.sl:bar.high>=t.sl;
