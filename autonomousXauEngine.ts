@@ -47,8 +47,19 @@ function analyze(candles:Candle[]) {
   return {last,atr,direction};
 }
 async function bridgeGet<T>(url:string,token:string):Promise<T>{
-  const response=await fetch(url,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(12000),redirect:"error",cache:"no-store"});
-  if(!response.ok)throw new Error("MT5 Bridge HTTP "+response.status);
+  const response=await fetch(url,{
+    headers:{Authorization:"Bearer "+token,Accept:"application/json","ngrok-skip-browser-warning":"true"},
+    signal:AbortSignal.timeout(15000),redirect:"follow",cache:"no-store",
+  });
+  const contentType=response.headers.get("content-type")??"";
+  if(!response.ok){
+    const detail=(await response.text().catch(()=>"")).replace(/\\s+/g," ").slice(0,240);
+    throw new Error("MT5 Bridge HTTP "+response.status+(detail?" ("+detail+")":""));
+  }
+  if(!contentType.toLowerCase().includes("application/json")){
+    const detail=(await response.text().catch(()=>"")).replace(/\\s+/g," ").slice(0,160);
+    throw new Error("MT5 Bridge nem JSON választ adott"+(detail?": "+detail:""));
+  }
   return await response.json() as T;
 }
 async function bridgePost<T>(url:string,token:string,body:Record<string,unknown>):Promise<T>{
