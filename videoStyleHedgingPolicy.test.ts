@@ -42,8 +42,11 @@ describe("video-inspired hedging paper policy", () => {
   it("blocks new entries at the daily loss limit", () => {
     expect(evaluateVideoStyleLayer(input({ dailyLossPercent: 5 })).reason).toBe("DAILY_LOSS_LIMIT");
   });
-  it("blocks layers exceeding aggregate account risk", () => {
-    expect(evaluateVideoStyleLayer(input({ positions: [buy(1995), sell(2005), buy(1996), sell(2004), buy(1997)] })).reason).toBe("MAX_POSITIONS");
+  it("blocks layers exceeding aggregate account risk even when position slots remain", () => {
+    const positions = [buy(1995), sell(2005), buy(1996), sell(2004)].map(p => ({ ...p, riskPercent: 1.1 }));
+    const result = evaluateVideoStyleLayer(input({ positions }));
+    expect(result.reason).toBe("TOTAL_OPEN_RISK_LIMIT");
+    expect(result.projectedOpenRiskPercent).toBeCloseTo(5.4);
   });
   it("blocks an adverse BUY layer by the layer guard", () => {
     expect(evaluateVideoStyleLayer(input({ marketPrice: 1997, positions: [buy(2000)] })).reason).toBe("BUY_LAYER_GUARD");
