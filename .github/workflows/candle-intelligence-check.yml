@@ -18,5 +18,7 @@ jobs:
         run: bun install
       - name: TypeScript check
         run: bun run lint
+      - name: Candle intelligence unit tests
+        run: bun run test
       - name: Production build
         run: bun run build
