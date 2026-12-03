@@ -111,6 +111,10 @@ def health(authorization: str | None = Header(default=None)):
                 "accountServer": str(getattr(account, "server", "") or "") if account is not None else "",
                 "accountCompany": str(getattr(account, "company", "") or "") if account is not None else "",
                 "liveExecutionEnabled": live_execution_enabled(),
+                "liveExecutionBlockers": (
+                    ([] if os.environ.get("MT5_LIVE_EXECUTION_ENABLED", "").lower() == "true" else ["MT5_LIVE_EXECUTION_ENABLED"])
+                    + ([] if os.environ.get("MT5_LIVE_EXECUTION_CONFIRMATION", "") == "I_ACCEPT_LIVE_TRADING_RISK" else ["MT5_LIVE_EXECUTION_CONFIRMATION"])
+                ),
                 "terminal": serial(info), "version": serial(mt5.version()),
                 "checked_at": datetime.now(timezone.utc).isoformat(), "mode": "READ_ONLY"}
     finally: mt5.shutdown()
