@@ -3,6 +3,11 @@ import { basename, resolve } from "node:path";
 import { analyzeCandles, type OhlcCandle } from "../candleIntelligence";
 
 type Bar = OhlcCandle & { time: number };
+type Side = "BUY" | "SELL";
+type Segment = "train" | "holdout";
+type Config = { lookback: number; horizon: number; minConfidence: number; maxBuyRsi: number; minSellRsi: number };
+type Trade = { segment: Segment; side: Side; entryTime: string; entry: number; exitTime: string; exit: number; netPnl: number };
+type SideStats = { trades: number; wins: number; losses: number; winRatePct: number | null; netPnlUsdPerOz: number; profitFactor: number | null };
 
 function parseCsv(file: string): Bar[] {
   const raw = readFileSync(file, "utf8").replace(/^\uFEFF/, "").trim();
@@ -34,54 +39,30 @@ function rate(wins: number, total: number): number | null {
   return total ? Number((wins / total * 100).toFixed(2)) : null;
 }
 
-function main() {
-  const bidPath = process.argv[2] ?? process.env.XAUUSD_BID_CSV;
-  const askPath = process.argv[3] ?? process.env.XAUUSD_ASK_CSV;
-  if (!bidPath || !askPath) {
-    throw new Error("Usage: bun scripts/backtest-xauusd.ts <bid.csv> <ask.csv>");
-  }
-  const bid = parseCsv(resolve(bidPath));
-  const ask = parseCsv(resolve(askPath));
-  const askByTime = new Map(ask.map((bar) => [bar.time, bar]));
-  const aligned = bid.filter((bar) => askByTime.has(bar.time));
-  if (aligned.length < 500) throw new Error(`Too few aligned M1 candles: ${aligned.length}`);
-
-  const horizon = Number(process.env.XAUUSD_HOLD_MINUTES ?? 5);
-  const lookback = Number(process.env.XAUUSD_LOOKBACK ?? 60);
-  const slippagePerSide = Number(process.env.XAUUSD_SLIPPAGE_PER_SIDE ?? 0.05);
-  const commission = Number(process.env.XAUUSD_COMMISSION_PER_TRADE ?? 0);
-  if (!Number.isInteger(horizon) || horizon < 1 || !Number.isInteger(lookback) || lookback < 50) {
-    throw new Error("Hold minutes must be >=1 and lookback must be >=50.");
-  }
-
-  const split = Math.floor(aligned.length * 0.7);
-  const buckets = {
-    train: { BUY: { wins: 0, losses: 0, net: 0 }, SELL: { wins: 0, losses: 0, net: 0 } },
-    holdout: { BUY: { wins: 0, losses: 0, net: 0 }, SELL: { wins: 0, losses: 0, net: 0 } },
-  };
-  const trades: Array<Record<string, string | number>> = [];
-  let nextAllowedIndex = lookback;
-
-  for (let i = lookback; i + horizon < aligned.length; i++) {
+function simulate(
+  bars: Bar[], askByTime: Map<number, Bar>, start: number, end: number,
+  config: Config, segment: Segment, slippagePerSide: number, commission: number,
+): Trade[] {
+  const trades: Trade[] = [];
+  let nextAllowedIndex = Math.max(start, config.lookback);
+  for (let i = nextAllowedIndex; i + config.horizon < end; i++) {
     if (i < nextAllowedIndex) continue;
-    const history = aligned.slice(i - lookback, i).map(({ open, high, low, close, time }) => ({ open, high, low, close, time }));
-    const signal = analyzeCandles(history).bias;
-    if (signal === "WAIT") continue;
+    const history = bars.slice(i - config.lookback, i).map(({ open, high, low, close, time }) => ({ open, high, low, close, time }));
+    const analysis = analyzeCandles(history);
+    const side: Side | null = analysis.bias === "BUY" || analysis.bias === "SELL" ? analysis.bias : null;
+    if (!side || analysis.confidenceScore < config.minConfidence || analysis.rsi14 === null) continue;
+    if (side === "BUY" && analysis.rsi14 > config.maxBuyRsi) continue;
+    if (side === "SELL" && analysis.rsi14 < config.minSellRsi) continue;
 
-    const entryBar = aligned[i];
-    const exitBar = aligned[i + horizon];
-    const entryAsk = askByTime.get(entryBar.time)!;
-    const exitAsk = askByTime.get(exitBar.time)!;
-    const rawPnl = signal === "BUY"
+    const entryBar = bars[i];
+    const exitBar = bars[i + config.horizon];
+    const entryAsk = askByTime.get(entryBar.time);
+    const exitAsk = askByTime.get(exitBar.time);
+    if (!entryAsk || !exitAsk) continue;
+    const rawPnl = side === "BUY"
       ? exitBar.close - entryAsk.open
       : entryBar.open - exitAsk.close;
     const netPnl = rawPnl - 2 * slippagePerSide - commission;
-    const segment = i < split ? "train" : "holdout";
-    const side = signal;
-    const bucket = buckets[segment][side];
-    if (netPnl > 0) bucket.wins++;
-    else bucket.losses++;
-    bucket.net += netPnl;
     trades.push({
       segment, side, entryTime: new Date(entryBar.time).toISOString(),
       entry: side === "BUY" ? entryAsk.open : entryBar.open,
@@ -89,36 +70,92 @@ function main() {
       exit: side === "BUY" ? exitBar.close : exitAsk.close,
       netPnl: Number(netPnl.toFixed(3)),
     });
-    nextAllowedIndex = i + horizon + 1;
+    nextAllowedIndex = i + config.horizon + 1;
+  }
+  return trades;
+}
+
+function summarize(trades: Trade[]): Record<Side, SideStats> {
+  return Object.fromEntries((["BUY", "SELL"] as const).map((side) => {
+    const selected = trades.filter((t) => t.side === side);
+    const wins = selected.filter((t) => t.netPnl > 0);
+    const losses = selected.filter((t) => t.netPnl <= 0);
+    const grossWin = wins.reduce((sum, t) => sum + t.netPnl, 0);
+    const grossLoss = Math.abs(losses.reduce((sum, t) => sum + t.netPnl, 0));
+    return [side, {
+      trades: selected.length, wins: wins.length, losses: losses.length,
+      winRatePct: rate(wins.length, selected.length),
+      netPnlUsdPerOz: Number(selected.reduce((sum, t) => sum + t.netPnl, 0).toFixed(3)),
+      profitFactor: grossLoss > 0 ? Number((grossWin / grossLoss).toFixed(3)) : grossWin > 0 ? null : 0,
+    }];
+  })) as Record<Side, SideStats>;
+}
+
+function main() {
+  const bidPath = process.argv[2] ?? process.env.XAUUSD_BID_CSV;
+  const askPath = process.argv[3] ?? process.env.XAUUSD_ASK_CSV;
+  if (!bidPath || !askPath) throw new Error("Usage: bun scripts/backtest-xauusd.ts <bid.csv> <ask.csv>");
+  const bid = parseCsv(resolve(bidPath));
+  const ask = parseCsv(resolve(askPath));
+  const askByTime = new Map(ask.map((bar) => [bar.time, bar]));
+  const aligned = bid.filter((bar) => askByTime.has(bar.time));
+  if (aligned.length < 500) throw new Error(`Too few aligned M1 candles: ${aligned.length}`);
+
+  const slippagePerSide = Number(process.env.XAUUSD_SLIPPAGE_PER_SIDE ?? 0.05);
+  const commission = Number(process.env.XAUUSD_COMMISSION_PER_TRADE ?? 0);
+  const split = Math.floor(aligned.length * 0.7);
+  const configs: Config[] = [];
+  for (const lookback of [60, 100, 150]) {
+    for (const horizon of [3, 5, 10]) {
+      for (const minConfidence of [25, 40, 55]) {
+        for (const [maxBuyRsi, minSellRsi] of [[68, 32], [72, 28]] as const) {
+          configs.push({ lookback, horizon, minConfidence, maxBuyRsi, minSellRsi });
+        }
+      }
+    }
   }
 
-  const summarize = (segment: "train" | "holdout") => {
-    const sides = buckets[segment];
-    return Object.fromEntries((["BUY", "SELL"] as const).map((side) => {
-      const b = sides[side];
-      const total = b.wins + b.losses;
-      return [side, { trades: total, wins: b.wins, losses: b.losses, winRatePct: rate(b.wins, total), netPnlUsdPerOz: Number(b.net.toFixed(3)) }];
-    }));
-  };
+  const candidates = configs.map((config) => {
+    const trades = simulate(aligned, askByTime, config.lookback, split, config, "train", slippagePerSide, commission);
+    const stats = summarize(trades);
+    const enough = stats.BUY.trades >= 20 && stats.SELL.trades >= 20;
+    const bothProfitable = stats.BUY.netPnlUsdPerOz > 0 && stats.SELL.netPnlUsdPerOz > 0;
+    const score = enough && bothProfitable && stats.BUY.winRatePct !== null && stats.SELL.winRatePct !== null
+      ? Math.min(stats.BUY.winRatePct, stats.SELL.winRatePct)
+      : -1;
+    return { config, stats, score, trades };
+  }).sort((a, b) => b.score - a.score);
+
+  const best = candidates[0];
+  if (!best || best.score < 0) {
+    throw new Error("No train-only candidate produced at least 20 trades per side with positive net P/L. Do not deploy; inspect the full candidate report.");
+  }
+
+  const holdoutTrades = simulate(aligned, askByTime, split, aligned.length, best.config, "holdout", slippagePerSide, commission);
+  const holdout = summarize(holdoutTrades);
+  const train = best.stats;
+  const targetMet = (["BUY", "SELL"] as const).every((side) =>
+    holdout[side].trades >= 20 && holdout[side].winRatePct !== null &&
+    holdout[side].winRatePct >= 75 && holdout[side].netPnlUsdPerOz > 0 &&
+    holdout[side].profitFactor !== null && holdout[side].profitFactor > 1
+  );
+
   const report = {
     instrument: "XAUUSD", timeframe: "M1", sourceFiles: [basename(bidPath), basename(askPath)],
     candles: aligned.length, split: { trainCandles: split, holdoutCandles: aligned.length - split },
-    assumptions: { lookbackMinutes: lookback, holdingMinutes: horizon, spreadIncluded: true, slippagePerSideUsd: slippagePerSide, commissionUsdPerTrade: commission, overlappingPositions: false, signalEvaluatedAt: "previous candle close; entry at next candle open" },
-    train: summarize("train"), holdout: summarize("holdout"),
-    targetMet: (["BUY", "SELL"] as const).every((side) => {
-      const v = summarize("holdout")[side] as { trades: number; winRatePct: number | null };
-      return v.trades >= 20 && v.winRatePct !== null && v.winRatePct >= 75;
-    }),
-    trades,
-    warning: "Research backtest only. Dukascopy bid/ask is not the user's broker feed; slippage and commissions are assumptions. No guarantee of future performance.",
+    optimization: { method: "Grid search on training segment only; maximize the weaker side's win rate with >=20 trades and positive net P/L on both sides", candidatesTested: configs.length, selectedConfig: best.config, topCandidates: candidates.slice(0, 10).map(({ config, stats, score }) => ({ config, stats, score })) },
+    assumptions: { spreadIncluded: true, slippagePerSideUsd: slippagePerSide, commissionUsdPerTrade: commission, overlappingPositions: false, signalEvaluatedAt: "previous candle close; entry at next candle open", exit: "fixed holding period; no stop-loss or take-profit model" },
+    train, holdout, targetMet,
+    trainTrades: best.trades, holdoutTrades,
+    warning: "Research backtest only. Dukascopy feed differs from broker execution. Slippage/commission are assumptions. Fixed-time exit is not a full execution model. No guarantee of future performance.",
   };
   mkdirSync("backtest-results", { recursive: true });
   writeFileSync("backtest-results/xauusd-m1-report.json", JSON.stringify(report, null, 2));
   writeFileSync("backtest-results/xauusd-m1-trades.csv", [
-    Object.keys(trades[0] ?? { segment: "", side: "", entryTime: "", entry: "", exitTime: "", exit: "", netPnl: "" }).join(","),
-    ...trades.map((t) => Object.values(t).join(",")),
+    "segment,side,entryTime,entry,exitTime,exit,netPnl",
+    ...[...best.trades, ...holdoutTrades].map((t) => [t.segment, t.side, t.entryTime, t.entry, t.exitTime, t.exit, t.netPnl].join(",")),
   ].join("\n"));
-  console.log(JSON.stringify({ candles: report.candles, assumptions: report.assumptions, train: report.train, holdout: report.holdout, targetMet: report.targetMet }, null, 2));
+  console.log(JSON.stringify({ candles: aligned.length, optimization: report.optimization, assumptions: report.assumptions, train, holdout, targetMet }, null, 2));
 }
 
 main();
