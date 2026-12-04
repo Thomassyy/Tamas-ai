@@ -100,10 +100,20 @@ export function runBacktest(candles:Candle[]) {
     if(open.reduce((s,t)=>s+1,0)>=5)continue;
     if(open.length&&((direction==="BUY"&&entryBar.open-Math.max(...open.map(t=>t.entry))<sig.atr)||(direction==="SELL"&&Math.min(...open.map(t=>t.entry))-entryBar.open<sig.atr)))continue;
     // Entry is next candle open to avoid using the signal candle's closing price.
-    const entry=entryBar.open,dist=sig.atr*1.5;
-    open.push({direction,entryTime:entryBar.time,entry,sl:direction==="BUY"?entry-dist:entry+dist,tp:direction==="BUY"?entry+2*dist:entry-2*dist,atr:sig.atr});
+    // Match the live engine: stop beyond the recent five-bar structure with
+    // a 0.10 ATR buffer; skip structures outside the 0.50-1.20 ATR risk band.
+    const entry=entryBar.open;
+    const structure=candles.slice(i-4,i+1);
+    const structureLow=Math.min(...structure.map(x=>x.low));
+    const structureHigh=Math.max(...structure.map(x=>x.high));
+    const buffer=sig.atr*0.10;
+    const sl=direction==="BUY"?structureLow-buffer:structureHigh+buffer;
+    const dist=direction==="BUY"?entry-sl:sl-entry;
+    if(!Number.isFinite(dist)||dist<sig.atr*0.5||dist>sig.atr*1.2)continue;
+    const tp=direction==="BUY"?entry+dist*2.5:entry-dist*2.5;
+    open.push({direction,entryTime:entryBar.time,entry,sl,tp,atr:sig.atr});
   }
-  return {totalCandles:candles.length,from:new Date(candles[0].time*1000).toISOString(),to:new Date(candles.at(-1)!.time*1000).toISOString(),dataGaps:candles.slice(1).filter((c,i)=>c.time-candles[i].time>60).length,all:summarize(trades),buy:summarize(trades.filter(t=>t.direction==="BUY")),sell:summarize(trades.filter(t=>t.direction==="SELL")),unclosed:open.length,assumptions:"Entry next M1 open; SL 1.5 ATR; TP 3 ATR (2R); same-bar SL/TP resolved as SL; no spread, commission or slippage; max 5 same-direction layers, 1 ATR favorable spacing."};
+  return {totalCandles:candles.length,from:new Date(candles[0].time*1000).toISOString(),to:new Date(candles.at(-1)!.time*1000).toISOString(),dataGaps:candles.slice(1).filter((c,i)=>c.time-candles[i].time>60).length,all:summarize(trades),buy:summarize(trades.filter(t=>t.direction==="BUY")),sell:summarize(trades.filter(t=>t.direction==="SELL")),unclosed:open.length,assumptions:"Entry next M1 open; SL beyond recent five-bar structure plus 0.10 ATR; skip SL distances outside 0.50-1.20 ATR; TP 2.5R; same-bar SL/TP resolved as SL; no spread, commission or slippage; max 5 same-direction layers, 1 ATR favorable spacing. Results are optimistic until spread, commission and slippage are included."};
 }
 async function main(){
   const input=process.argv[2]??"data/XAUUSD_1m.csv";
