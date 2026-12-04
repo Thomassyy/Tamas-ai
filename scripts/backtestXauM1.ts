@@ -78,7 +78,7 @@ function summarize(trades:Trade[]) {
   const netR=closed.reduce((s,t)=>s+(t.r??0),0);
   let equity=0,peak=0,maxDrawdown=0;
   for(const t of closed){equity+=t.r??0;peak=Math.max(peak,equity);maxDrawdown=Math.max(maxDrawdown,peak-equity);}
-  return {trades:closed.length,wins,losses,winRatePct:closed.length?Number((wins/closed.length*100).toFixed(2)):0,netR:Number(netR.toFixed(2)),maxDrawdownR:Number(maxDrawdown.toFixed(2)),profitFactor:losses?Number((wins*2/losses).toFixed(2)):wins? "Infinity":0};
+  return {trades:closed.length,wins,losses,winRatePct:closed.length?Number((wins/closed.length*100).toFixed(2)):0,netR:Number(netR.toFixed(2)),maxDrawdownR:Number(maxDrawdown.toFixed(2)),profitFactor:losses?Number((wins*2.5/losses).toFixed(2)):wins? "Infinity":0};
 }
 export function runBacktest(candles:Candle[]) {
   if(candles.length<100) throw new Error("At least 100 valid candles are required.");
@@ -90,7 +90,7 @@ export function runBacktest(candles:Candle[]) {
     for(const t of open){
       const sl=t.direction==="BUY"?bar.low<=t.sl:bar.high>=t.sl;
       const tp=t.direction==="BUY"?bar.high>=t.tp:bar.low<=t.tp;
-      if(sl||tp){t.outcome=sl?"SL":"TP";t.r=sl?-1:2;t.exit=sl?t.sl:t.tp;t.exitTime=bar.time;t.ambiguous=sl&&tp;trades.push(t);}
+      if(sl||tp){t.outcome=sl?"SL":"TP";t.r=sl?-1:2.5;t.exit=sl?t.sl:t.tp;t.exitTime=bar.time;t.ambiguous=sl&&tp;trades.push(t);}
     }
     open=open.filter(t=>!t.outcome);
     const sig=indicators(candles.slice(i-249,i+1));
@@ -103,7 +103,7 @@ export function runBacktest(candles:Candle[]) {
     // Match the live engine: stop beyond the recent five-bar structure with
     // a 0.10 ATR buffer; skip structures outside the 0.50-1.20 ATR risk band.
     const entry=entryBar.open;
-    const structure=candles.slice(i-4,i+1);
+    const structure=candles.slice(i-5,i);
     const structureLow=Math.min(...structure.map(x=>x.low));
     const structureHigh=Math.max(...structure.map(x=>x.high));
     const buffer=sig.atr*0.10;
@@ -113,7 +113,7 @@ export function runBacktest(candles:Candle[]) {
     const tp=direction==="BUY"?entry+dist*2.5:entry-dist*2.5;
     open.push({direction,entryTime:entryBar.time,entry,sl,tp,atr:sig.atr});
   }
-  return {totalCandles:candles.length,from:new Date(candles[0].time*1000).toISOString(),to:new Date(candles.at(-1)!.time*1000).toISOString(),dataGaps:candles.slice(1).filter((c,i)=>c.time-candles[i].time>60).length,all:summarize(trades),buy:summarize(trades.filter(t=>t.direction==="BUY")),sell:summarize(trades.filter(t=>t.direction==="SELL")),unclosed:open.length,assumptions:"Entry next M1 open; SL beyond recent five-bar structure plus 0.10 ATR; skip SL distances outside 0.50-1.20 ATR; TP 2.5R; same-bar SL/TP resolved as SL; no spread, commission or slippage; max 5 same-direction layers, 1 ATR favorable spacing. Results are optimistic until spread, commission and slippage are included."};
+  return {totalCandles:candles.length,from:new Date(candles[0].time*1000).toISOString(),to:new Date(candles.at(-1)!.time*1000).toISOString(),dataGaps:candles.slice(1).filter((c,i)=>c.time-candles[i].time>60).length,all:summarize(trades),buy:summarize(trades.filter(t=>t.direction==="BUY")),sell:summarize(trades.filter(t=>t.direction==="SELL")),unclosed:open.length,assumptions:"Entry next M1 open; SL beyond recent five-bar structure plus 0.10 ATR; skip SL distances outside 0.50-1.20 ATR; TP 2.5R; same-bar SL/TP resolved as SL; five structure bars exclude signal bar; TP 2.5R; no spread, commission or slippage; max 5 same-direction layers, 1 ATR favorable spacing. Results are optimistic until spread, commission and slippage are included."};
 }
 async function main(){
   const input=process.argv[2]??"data/XAUUSD_1m.csv";
