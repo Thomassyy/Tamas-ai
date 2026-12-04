@@ -7,6 +7,7 @@ on:
       - feature/postgres-memory-api
       - mt5-riskstate-render-integration
       - feature/xau-atr-layered-engine
+      - feature/gemini-mt5-ea-bridge
   workflow_dispatch:
 
 jobs:
