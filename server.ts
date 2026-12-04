@@ -9,6 +9,7 @@ import type { Content, FunctionDeclaration, Part } from "@google/genai";
 import { listPersonalMemories, savePersonalMemory, deletePersonalMemories } from "./database/memoryStore";
 import { runPaperTradingCycle } from "./database/paperTrading";
 import { runAutonomousXauCycle } from "./autonomousXauEngine";
+import { parseEaSignalPayload } from "./eaSignalPolicy";
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === "production";
@@ -1613,6 +1614,7 @@ async function startServer() {
   app.use("/api", (req: Request, res: Response, next) => {
     if (req.path === "/health" || req.path === "/auth/status" ||
         req.path === "/auth/login" || req.path === "/auth/logout" ||
+        req.path === "/trading/ea-signal" ||
         req.path === "/trading/readiness") {
       next();
       return;
@@ -1961,6 +1963,107 @@ async function startServer() {
       });
     }
   };
+
+
+  // The local MT5 EA may ask Gemini to confirm a candidate M1 signal.
+  // This endpoint returns advice only: it never opens, modifies, or closes an order.
+  let eaSignalRequestInFlight = false;
+  let lastEaSignalBarTime = 0;
+  app.post("/api/trading/ea-signal", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const expectedToken = (process.env.TAMAS_EA_SIGNAL_TOKEN ?? "").trim();
+    if (expectedToken.length < 32) {
+      res.status(503).json({ error: "A Gemini EA-jelzés hitelesítése nincs konfigurálva a szerveren." });
+      return;
+    }
+    const authorization = req.get("authorization") ?? "";
+    const providedToken = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+    const expectedBytes = Buffer.from(expectedToken, "utf8");
+    const providedBytes = Buffer.from(providedToken, "utf8");
+    if (providedBytes.length !== expectedBytes.length || !timingSafeEqual(providedBytes, expectedBytes)) {
+      res.status(401).json({ error: "Érvénytelen Gemini EA-hitelesítés." });
+      return;
+    }
+
+    const payload = parseEaSignalPayload(req.body);
+    if (!payload) {
+      res.status(400).json({ error: "Hibás XAUUSD M1 jelzéskérés vagy gyertyaadat." });
+      return;
+    }
+    if (eaSignalRequestInFlight) {
+      res.status(429).json({ error: "A Gemini már feldolgoz egy M1 jelzést; próbáld újra a következő gyertyán." });
+      return;
+    }
+    if (payload.barTime <= lastEaSignalBarTime) {
+      res.status(409).json({ error: "Ezt az M1 gyertyát a Gemini már feldolgozta." });
+      return;
+    }
+
+    eaSignalRequestInFlight = true;
+    try {
+      const prompt = [
+        "A TAMÁS AI XAUUSD M1 kereskedési jelzés-ellenőrzője vagy.",
+        "A helyi MT5 robot már talált egy technikai jelöltet. Kizárólag ezt a jelölt irányt erősítheted meg, vagy WAIT választ adhatsz. SOHA ne adj ellentétes irányú jelzést.",
+        "Csak a mellékelt lezárt M1 gyertyákból és indikátorokból dolgozz. Ne találj ki árakat, gyertyákat, eseményeket vagy eredményeket.",
+        "Ha a trend, momentum és friss árszerkezet nem támasztja alá egyértelműen a jelölt irányt, válaszolj WAIT-tel.",
+        "A confidence a saját elemzésed bizonyossága, NEM nyerési valószínűség és NEM garantált eredmény. Bizonytalanság esetén alacsony értéket adj és válassz WAIT-et.",
+        "Ne állíts be lotméretet, Stop Losst, Take Profitot vagy kockázati limitet. Nem adhatsz végrehajtási utasítást és nem hívhatsz kereskedési eszközt.",
+        "A válasz kizárólag a megadott JSON-sémának megfelelő objektum legyen.",
+        JSON.stringify(payload),
+      ].join("\n\n");
+
+      const response = await generateTextWithFreeFallback({
+        model: "gemini-3.8-flash",
+        contents: prompt,
+        config: {
+          systemInstruction:
+            "Magyar nyelvű, óvatos XAUUSD M1 elemző vagy. Ez kizárólag jelzés-megerősítés. A BUY/SELL irány nem fordítható meg; csak az eredeti jelölt vagy WAIT engedélyezett. Nem kereskedhetsz és nem módosíthatsz kockázati szabályokat.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              direction: { type: Type.STRING, enum: ["BUY", "SELL", "WAIT"] },
+              confidence: { type: Type.NUMBER },
+              rationale: { type: Type.STRING },
+            },
+            required: ["direction", "confidence", "rationale"],
+          },
+        },
+      });
+
+      const rawText = (response.text ?? "").trim();
+      const parsed = JSON.parse(rawText) as {
+        direction?: unknown;
+        confidence?: unknown;
+        rationale?: unknown;
+      };
+      const rawDirection = String(parsed.direction ?? "").toUpperCase();
+      const rawConfidence = Number(parsed.confidence);
+      const rationale = typeof parsed.rationale === "string" ? parsed.rationale.trim().slice(0, 240) : "";
+      if (!["BUY", "SELL", "WAIT"].includes(rawDirection) ||
+          !Number.isFinite(rawConfidence) || rawConfidence < 0 || rawConfidence > 1 || !rationale) {
+        throw new Error("A Gemini válasza nem felel meg a jelzési sémának.");
+      }
+
+      // Fail closed on any direction change: Gemini can confirm or veto, never reverse.
+      const direction = rawDirection === payload.candidateDirection ? rawDirection : "WAIT";
+      lastEaSignalBarTime = payload.barTime;
+      res.status(200).json({
+        source: "GEMINI_M1_CONFIRMATION",
+        direction,
+        confidence: rawConfidence,
+        rationale,
+        candidateDirection: payload.candidateDirection,
+        barTime: payload.barTime,
+      });
+    } catch (error) {
+      console.error("TAMAS AI Gemini EA-signal error:", error);
+      const mapped = mapGeminiErrorMessage(error);
+      res.status(503).json({ error: mapped.message || "A Gemini jelzés most nem érhető el; a robot nem nyitott pozíciót." });
+    } finally {
+      eaSignalRequestInFlight = false;
+    }
+  });
 
   app.get("/api/trading/mt5/health", (_req: Request, res: Response) =>
     void proxyMt5ReadOnly("/health", res)
