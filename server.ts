@@ -207,7 +207,9 @@ function checkMt5LiveSecurityGate() {
 type Mt5RiskState = {
   mode?: string; source?: string; balance?: number; dailyLossPercent?: number;
   openRiskPercent?: number | null; riskComplete?: boolean;
-  positions?: { ticket?: number; symbol?: string; type?: number; entry?: number; riskPercent?: number | null }[];
+  positions?: { ticket?: number; symbol?: string; type?: number; entry?: number; stopLoss?: number; riskPercent?: number | null }[];
+  pendingOrders?: { ticket?: number; symbol?: string; type?: number; entry?: number; stopLoss?: number; riskPercent?: number | null }[];
+  riskIssues?: { kind?: string; ticket?: number; symbol?: string; reason?: string; stopLoss?: number }[];
 };
 
 async function fetchAuthoritativeMt5RiskState(): Promise<Mt5RiskState> {
@@ -226,7 +228,9 @@ async function fetchAuthoritativeMt5RiskState(): Promise<Mt5RiskState> {
   if (data.mode !== "READ_ONLY" || data.source !== "MT5_ACCOUNT_AND_HISTORY" ||
       data.riskComplete !== true || !Number.isFinite(data.balance) || (data.balance ?? 0) <= 0 ||
       !Number.isFinite(data.dailyLossPercent) || !Number.isFinite(data.openRiskPercent)) {
-    throw new Error("Az MT5 kockázati adatai hiányosak; az ellenőrzés biztonsági okból leállt.");
+    const issues = Array.isArray(data.riskIssues) ? data.riskIssues.slice(0, 10) : [];
+    const detail = issues.length ? " Részletek: " + issues.map((item) => String(item.kind ?? "?") + " #" + String(item.ticket ?? "?") + " " + String(item.symbol ?? "") + ": " + String(item.reason ?? "UNKNOWN") + " (SL=" + String(item.stopLoss ?? 0) + ")").join("; ") : "";
+    throw new Error("Az MT5 kockázati adatai hiányosak; az ellenőrzés biztonsági okból leállt." + detail);
   }
   return data;
 }
