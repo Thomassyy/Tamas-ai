@@ -200,7 +200,7 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
 
   const distance=analysis.atr*1.5;
   const stopLoss=analysis.direction==="BUY"?analysis.last.close-distance:analysis.last.close+distance;
-  const takeProfit=analysis.direction==="BUY"?analysis.last.close+distance*2:analysis.last.close-distance*2;
+  const takeProfit=analysis.direction==="BUY"?analysis.last.close+distance*2.5:analysis.last.close-distance*2.5;
   const signalId=("M1_"+analysis.last.time+"_"+analysis.direction+"_L"+layerDecision.layerNumber).slice(0,48);
   // Mark before the non-idempotent execution request: if its response is lost,
   // this process must not blindly send the same order again on this candle.
