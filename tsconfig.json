@@ -30,6 +30,7 @@
     "dist",
     "paperLayerPolicy.test.ts",
     "liveLayerPolicy.test.ts",
-    "scripts/backtestXauM1.test.ts"
+    "scripts/backtestXauM1.test.ts",
+    "eaSignalPolicy.test.ts"
   ]
 }
