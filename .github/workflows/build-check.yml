@@ -7,6 +7,7 @@ on:
       - feature/postgres-memory-api
       - mt5-riskstate-render-integration
       - feature/xau-atr-layered-engine
+      - feature/gemini-mt5-ea-bridge
   workflow_dispatch:
 
 jobs:
@@ -34,6 +35,8 @@ jobs:
         run: bun test scripts/backtestXauM1.test.ts
       - name: Run XAUUSD live-layer policy tests (no orders)
         run: bun run test:live-layer
+      - name: Run Gemini MT5 EA signal-policy tests
+        run: bun test eaSignalPolicy.test.ts
       - name: TypeScript check
         run: bun run lint
       - name: Production build
