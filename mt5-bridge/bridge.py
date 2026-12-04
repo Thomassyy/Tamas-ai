@@ -577,7 +577,22 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
             raise HTTPException(status_code=503, detail="A biztonságos lotméret nem számítható.")
         volume = min(max_volume, round(math.floor(raw_volume + 1e-12) * step, 8))
         if not math.isfinite(volume) or volume < min_volume:
-            raise HTTPException(status_code=400, detail="Biztonságos lotméret kisebb a bróker minimumánál.")
+            # Never round a sub-minimum risk-sized position up to the broker's
+            # minimum: that would exceed the caller's stated risk budget.
+            minimum_loss = mt5.order_calc_profit(typ, symbol, min_volume, price, sl)
+            if minimum_loss is None or not math.isfinite(float(minimum_loss)) or float(minimum_loss) >= 0:
+                raise HTTPException(status_code=503, detail="A bróker minimum lotméretének kockázata nem számítható; megbízás tiltva.")
+            minimum_risk_percent = abs(float(minimum_loss)) / balance * 100.0
+            required_balance = abs(float(minimum_loss)) / (risk_pct / 100.0)
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"A bróker minimum {min_volume:g} lotja ezen SL mellett "
+                    f"{minimum_risk_percent:.2f}% kockázat lenne, a beállított limit {risk_pct:.2f}%. "
+                    f"Ehhez legalább {required_balance:.2f} {account.currency} egyenleg kellene ezen a stop-távolságon. "
+                    "A robot nem emeli meg automatikusan a lotméretet; ezt a belépést kihagyja."
+                ),
+            )
         new_loss = mt5.order_calc_profit(typ, symbol, volume, price, sl)
         if new_loss is None or not math.isfinite(float(new_loss)) or float(new_loss) >= 0:
             raise HTTPException(status_code=503, detail="A számított pozíció kockázata nem érvényes.")
