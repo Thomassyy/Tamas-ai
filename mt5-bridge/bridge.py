@@ -530,9 +530,29 @@ def open_order(payload: dict[str, Any] = Body(...), authorization: str | None = 
         if tick_size <= 0 or point <= 0:
             raise HTTPException(status_code=503, detail="A bróker ár-lépés specifikációja nem érhető el.")
         price_tolerance = max(1e-9, tick_size * 1e-6)
+
+        # Snap SL/TP to the broker's actual tradable tick grid. Round stops
+        # outward (never closer to entry) so precision correction cannot
+        # silently increase the planned risk. Re-check side, stop distance,
+        # reward/risk and monetary risk below using these adjusted levels.
+        def snap_to_tick(value: float, *, upward: bool) -> float:
+            units = value / tick_size
+            epsilon = 1e-10
+            snapped_units = math.ceil(units - epsilon) if upward else math.floor(units + epsilon)
+            return round(snapped_units * tick_size, int(info.digits))
+
+        if direction == "BUY":
+            sl = snap_to_tick(sl, upward=False)
+            tp = snap_to_tick(tp, upward=True)
+        else:
+            sl = snap_to_tick(sl, upward=True)
+            tp = snap_to_tick(tp, upward=False)
+
         for label, level in (("Stop Loss", sl), ("Take Profit", tp)):
-            if abs(round(level / tick_size) * tick_size - level) > price_tolerance:
-                raise HTTPException(status_code=400, detail=f"{label} nem illeszkedik a bróker {tick_size} ár-lépéséhez.")
+            if not math.isfinite(level) or abs(round(level / tick_size) * tick_size - level) > price_tolerance:
+                raise HTTPException(status_code=400, detail=f"{label} nem igazítható a bróker {tick_size} ár-lépéséhez.")
+        if (direction == "BUY" and not sl < price < tp) or (direction == "SELL" and not tp < price < sl):
+            raise HTTPException(status_code=400, detail="A kerekített SL/TP rossz oldalra került; megbízás tiltva.")
         min_stop_distance = float(getattr(info, "trade_stops_level", 0) or 0) * point
         if direction == "BUY":
             sl_distance, tp_distance = price - sl, tp - price
