@@ -198,9 +198,25 @@ async function runAutonomousXauCycleInternal(options:BridgeOptions) {
   if(!layerDecision.allowed)
     return complete({state:"LAYER_BLOCKED",reason:layerDecision.reason,openLayers:managed.length,layerDecision});
 
-  const distance=analysis.atr*1.5;
-  const stopLoss=analysis.direction==="BUY"?analysis.last.close-distance:analysis.last.close+distance;
-  const takeProfit=analysis.direction==="BUY"?analysis.last.close+distance*2.5:analysis.last.close-distance*2.5;
+  // Structure-aware stop: anchor beyond the recent five closed M1 bars,
+  // with an ATR buffer. Reject unusually wide/tight structures rather than
+  // forcing a trade or silently increasing risk.
+  const structureBars=candles.slice(-6,-1);
+  const structureLow=Math.min(...structureBars.map(c=>c.low));
+  const structureHigh=Math.max(...structureBars.map(c=>c.high));
+  const stopBuffer=analysis.atr*0.10;
+  const stopLoss=analysis.direction==="BUY"
+    ? structureLow-stopBuffer
+    : structureHigh+stopBuffer;
+  const distance=analysis.direction==="BUY"
+    ? analysis.last.close-stopLoss
+    : stopLoss-analysis.last.close;
+  if(!Number.isFinite(distance)||distance<analysis.atr*0.5||distance>analysis.atr*1.2) {
+    return complete({state:"STOP_STRUCTURE_REJECTED",message:"A legutóbbi M1 árszerkezethez képest az SL túl szűk vagy túl széles; belépés kihagyva.",stopDistanceAtr:Number((distance/analysis.atr).toFixed(2))});
+  }
+  const takeProfit=analysis.direction==="BUY"
+    ? analysis.last.close+distance*2.5
+    : analysis.last.close-distance*2.5;
   const signalId=("M1_"+analysis.last.time+"_"+analysis.direction+"_L"+layerDecision.layerNumber).slice(0,48);
   // Mark before the non-idempotent execution request: if its response is lost,
   // this process must not blindly send the same order again on this candle.
